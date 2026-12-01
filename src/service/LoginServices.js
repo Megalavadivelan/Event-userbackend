@@ -1,26 +1,31 @@
+
 const SignupModel = require("../model/SignupModel");
 const LoginHistoryModel = require("../model/LoginHistoryModel");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
+// =====================================================
+// POST LOGIN
+// =====================================================
+
 const loginUserdata = async (body) => {
   try {
-    const {
-      email,
-      password,
-    } = body;
+    const { email, password } = body;
 
-    // Check fields
     if (!email || !password) {
       return {
         success: false,
-        message: "email and Password are required",
+        message: "Email and Password are required",
       };
     }
 
+    if (!process.env.JWT_SECRET) {
+      throw new Error("JWT_SECRET is not configured");
+    }
+
     const user = await SignupModel.findOne({
-      email: email,
+      email: email.trim().toLowerCase(),
     });
 
     if (!user) {
@@ -42,20 +47,19 @@ const loginUserdata = async (body) => {
       };
     }
 
+    // Generate a unique JWT for this login
     const token = jwt.sign(
       {
-        id: user._id,
+        id: user._id.toString(),
         email: user.email,
+        role: user.role,
       },
-      "XH1KSP_VDM",
+      process.env.JWT_SECRET,
       {
         expiresIn: "12h",
+        jwtid: require("crypto").randomUUID(),
       }
     );
-
-    // =====================================================
-    // SAVE LOGIN HISTORY AFTER SUCCESSFUL LOGIN
-    // =====================================================
 
     await LoginHistoryModel.create({
       userId: user._id,
@@ -66,8 +70,6 @@ const loginUserdata = async (body) => {
       status: "Active",
     });
 
-    // =====================================================
-
     return {
       success: true,
       message: "Login Successful",
@@ -76,6 +78,7 @@ const loginUserdata = async (body) => {
         id: user._id,
         name: user.name,
         email: user.email,
+        role: user.role,
       },
     };
 
@@ -86,7 +89,6 @@ const loginUserdata = async (body) => {
     };
   }
 };
-
 
 // =====================================================
 // GET ALL USERS
@@ -111,7 +113,6 @@ const getUsersData = async () => {
     };
   }
 };
-
 
 // =====================================================
 // GET INDIVIDUAL USER
@@ -144,7 +145,6 @@ const getIndividualUserData = async (id) => {
     };
   }
 };
-
 
 module.exports = {
   loginUserdata,

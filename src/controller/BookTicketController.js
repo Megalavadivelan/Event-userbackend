@@ -1,3 +1,4 @@
+
 const {
   createBookingData,
   getBookingsData,
@@ -5,123 +6,72 @@ const {
   getUserBookingsData,
 } = require("../service/BookTicketService");
 
-// =====================================================
 // CREATE BOOKING
-// =====================================================
-
 const createBooking = async (req, res) => {
   try {
-    const result =
-      await createBookingData(req.body);
-
-    if (result.success) {
-      return res.status(201).json(result);
-    }
-
-    return res.status(400).json(result);
-  } catch (error) {
-    console.error(
-      "CREATE BOOKING CONTROLLER ERROR:",
-      error
+    const result = await createBookingData(
+      req.body,
+      req.userId
     );
 
+    return res.status(result.success ? 201 : 400).json(result);
+  } catch (error) {
     return res.status(500).json({
       success: false,
-      message:
-        "Unable to create booking.",
+      message: "Unable to create booking.",
     });
   }
 };
 
-// =====================================================
-// GET ALL BOOKINGS
-// =====================================================
-
+// GET ALL BOOKINGS - ADMIN
 const getBookings = async (req, res) => {
   try {
-    const result =
-      await getBookingsData();
+    const result = await getBookingsData();
 
-    if (result.success) {
-      return res.status(200).json(result);
-    }
-
-    return res.status(400).json(result);
+    return res.status(result.success ? 200 : 400).json(result);
   } catch (error) {
-    console.error(
-      "GET BOOKINGS CONTROLLER ERROR:",
-      error
-    );
-
     return res.status(500).json({
       success: false,
-      message:
-        "Unable to fetch bookings.",
+      message: "Unable to fetch bookings.",
     });
   }
 };
 
-// =====================================================
 // GET INDIVIDUAL BOOKING
-// =====================================================
+const getIndividualBooking = async (req, res) => {
+  try {
+    const { id } = req.params;
 
-const getIndividualBooking =
-  async (req, res) => {
-    try {
-      const { id } = req.params;
+    const isAdmin = req.userRole === "admin";
 
-      const result =
-        await getIndividualBookingData(id);
+    const result = await getIndividualBookingData(
+      id,
+      req.userId,
+      isAdmin
+    );
 
-      if (result.success) {
-        return res.status(200).json(result);
-      }
+    return res.status(result.success ? 200 : 404).json(result);
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch booking.",
+    });
+  }
+};
 
-      return res.status(404).json(result);
-    } catch (error) {
-      console.error(
-        "GET INDIVIDUAL BOOKING CONTROLLER ERROR:",
-        error
-      );
+// GET LOGGED-IN USER BOOKINGS
+const getUserBookings = async (req, res) => {
+  try {
+    const result = await getUserBookingsData(req.userId);
 
-      return res.status(500).json({
-        success: false,
-        message:
-          "Unable to fetch booking.",
-      });
-    }
-  };
-
-// =====================================================
-// GET USER BOOKINGS
-// =====================================================
-
-const getUserBookings =
-  async (req, res) => {
-    try {
-      const { userId } = req.params;
-
-      const result =
-        await getUserBookingsData(userId);
-
-      if (result.success) {
-        return res.status(200).json(result);
-      }
-
-      return res.status(400).json(result);
-    } catch (error) {
-      console.error(
-        "GET USER BOOKINGS CONTROLLER ERROR:",
-        error
-      );
-
-      return res.status(500).json({
-        success: false,
-        message:
-          "Unable to fetch user bookings.",
-      });
-    }
-  };
+    return res.status(result.success ? 200 : 400).json(result);
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch user bookings.",
+    });
+  }
+};
 
 module.exports = {
   createBooking,

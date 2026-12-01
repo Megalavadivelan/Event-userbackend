@@ -1,53 +1,44 @@
+
 const express = require("express");
 
 const router = express.Router();
+
+const authMiddleware = require("../middleware/authmiddleware");
+const roleMiddleware = require("../middleware/RoleMiddleware");
 
 const {
   createBooking,
   getBookings,
   getIndividualBooking,
   getUserBookings,
-} = require(
-  "../controller/BookTicketController"
-);
+} = require("../controller/BookTicketController");
 
-// =====================================================
-// CREATE BOOKING
-// POST /booking/create
-// =====================================================
-
+// CREATE BOOKING - LOGIN REQUIRED
 router.post(
   "/create",
+  authMiddleware,
   createBooking
 );
 
-// =====================================================
-// GET ALL BOOKINGS
-// GET /booking/getbookings
-// =====================================================
-
+// GET ALL BOOKINGS - ADMIN ONLY
 router.get(
   "/getbookings",
+  authMiddleware,
+  roleMiddleware("admin"),
   getBookings
 );
 
-// =====================================================
-// GET ONE BOOKING
-// GET /booking/getbooking/:id
-// =====================================================
-
+// GET INDIVIDUAL BOOKING - OWNER OR ADMIN
 router.get(
   "/getbooking/:id",
+  authMiddleware,
   getIndividualBooking
 );
 
-// =====================================================
-// GET USER BOOKINGS
-// GET /booking/user/:userId
-// =====================================================
-
+// GET LOGGED-IN USER BOOKINGS
 router.get(
   "/user/:userId",
+  authMiddleware,
   getUserBookings
 );
 

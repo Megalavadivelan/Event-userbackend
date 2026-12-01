@@ -1,26 +1,28 @@
+
 const express = require("express");
 
 const router = express.Router();
 
-const eventController =
-  require("../controller/EventController");
+const eventController = require("../controller/EventController");
 
-const upload =
-  require("../middleware/upload");
+const upload = require("../middleware/upload");
+const authMiddleware = require("../middleware/authmiddleware");
+const roleMiddleware = require("../middleware/RoleMiddleware");
 
 // =====================================================
-// CREATE EVENT
+// CREATE EVENT - ORGANIZER & ADMIN
 // =====================================================
 
 router.post(
   "/create",
+  authMiddleware,
+  roleMiddleware("organizer", "admin"),
   upload.single("image"),
   eventController.createEvent
 );
 
-
 // =====================================================
-// GET ALL EVENTS
+// GET ALL EVENTS - PUBLIC
 // =====================================================
 
 router.get(
@@ -28,9 +30,8 @@ router.get(
   eventController.getEvents
 );
 
-
 // =====================================================
-// GET SINGLE EVENT
+// GET SINGLE EVENT - PUBLIC
 // =====================================================
 
 router.get(
@@ -38,26 +39,27 @@ router.get(
   eventController.getSingleEvent
 );
 
-
 // =====================================================
-// UPDATE EVENT
+// UPDATE EVENT - ORGANIZER & ADMIN
 // =====================================================
 
 router.put(
   "/update/:id",
+  authMiddleware,
+  roleMiddleware("organizer", "admin"),
   upload.single("image"),
   eventController.updateEvent
 );
 
-
 // =====================================================
-// DELETE EVENT
+// DELETE EVENT - ADMIN ONLY
 // =====================================================
 
 router.delete(
   "/delete/:id",
+  authMiddleware,
+  roleMiddleware("admin"),
   eventController.deleteEvent
 );
-
 
 module.exports = router;
