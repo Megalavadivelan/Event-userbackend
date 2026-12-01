@@ -1,6 +1,7 @@
 const SignupModel = require("../model/SignupModel");
 const fs = require("fs");
 const path = require("path");
+const uploadDirectory = require("../uploadDirectory");
 
 // ========================================
 // GET PROFILE
@@ -143,21 +144,18 @@ const uploadProfileImage = async (
       });
     }
 
-    // Delete old image
     if (user.profileImage) {
-      const oldImagePath =
-        path.join(
-          __dirname,
-          "../../",
-          user.profileImage
-        );
+      const oldImagePath = path.join(
+        uploadDirectory,
+        path.basename(user.profileImage)
+      );
 
       if (fs.existsSync(oldImagePath)) {
         fs.unlinkSync(oldImagePath);
       }
     }
 
-    
+    const imagePath = `/uploads/${req.file.filename}`;
     user.profileImage = imagePath;
 
     await user.save();
@@ -206,12 +204,10 @@ const deleteProfileImage = async (
     }
 
     if (user.profileImage) {
-      const imagePath =
-        path.join(
-          __dirname,
-          "../../",
-          user.profileImage
-        );
+      const imagePath = path.join(
+        uploadDirectory,
+        path.basename(user.profileImage)
+      );
 
       if (fs.existsSync(imagePath)) {
         fs.unlinkSync(imagePath);

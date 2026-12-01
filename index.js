@@ -1,10 +1,11 @@
 
 const express = require("express");
 const cors = require("cors");
-const path = require("path");
 const mongoose = require("mongoose");
 
 require("dotenv").config();
+
+const uploadDirectory = require("./src/uploadDirectory");
 
 // =====================================================
 // ROUTERS
@@ -89,7 +90,7 @@ app.use(
 
 app.use(
   "/uploads",
-  express.static(path.join("/tmp", "uploads"))
+  express.static(uploadDirectory)
 );
 
 // =====================================================

@@ -4,7 +4,7 @@ const router = express.Router();
 
 const multer = require("multer");
 const path = require("path");
-const fs = require("fs");
+const uploadDirectory = require("../uploadDirectory");
 
 const authMiddleware =
   require("../middleware/authmiddleware");
@@ -15,21 +15,6 @@ const {
   uploadProfileImage,
   deleteProfileImage,
 } = require("../controller/ProfileController");
-
-
-// ========================================
-// CREATE UPLOAD FOLDER
-// ========================================
-
-
-// if (!fs.existsSync(uploadDirectory)) {
-//   fs.mkdirSync(
-//     uploadDirectory,
-//     {
-//       recursive: true,
-//     }
-//   );
-// }
 
 
 // ========================================
@@ -105,18 +90,6 @@ const fileFilter = (
   }
 };
 
-// CREATE UPLOAD FOLDER
-
-const uploadDirectory = path.join(
-  __dirname,
-  "../../uploads"
-);
-
-if (!fs.existsSync(uploadDirectory)) {
-  fs.mkdirSync(uploadDirectory, {
-    recursive: true,
-  });
-}
 const upload = multer({
   storage,
   fileFilter,
