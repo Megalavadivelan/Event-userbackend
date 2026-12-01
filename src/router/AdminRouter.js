@@ -1,5 +1,15 @@
 const express = require("express");
 const router = express.Router();
 const AdminController = require("../controller/AdminController");
-router.post("/login",AdminController.adminLogin);
+const authMiddleware = require("../middleware/authmiddleware");
+const roleMiddleware = require("../middleware/RoleMiddleware");
+
+router.post(
+  "/add",
+  authMiddleware,
+  roleMiddleware("admin"),
+  AdminController.addAdmin
+);
+router.post("/login", AdminController.adminLogin);
+
 module.exports = router;

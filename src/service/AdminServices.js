@@ -2,81 +2,64 @@ const AdminModel = require("../model/AdminModel");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
+const addAdmin = async (body = {}) => {
+  body = body && typeof body === "object" ? body : {};
+  const name =
+    typeof body.name === "string" ? body.name.trim() : "";
+  const email =
+    typeof body.email === "string"
+      ? body.email.trim().toLowerCase()
+      : "";
+  const password =
+    typeof body.password === "string" ? body.password : "";
 
-// =========================
-// ADMIN LOGIN
-// =========================
+  if (!name || !email || !password) {
+    return {
+      statusCode: 400,
+      success: false,
+      message: "Name, email, and password are required",
+    };
+  }
 
-const adminLogin = async (body) => {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return {
+      statusCode: 400,
+      success: false,
+      message: "Enter a valid email address",
+    };
+  }
+
+  if (password.length < 8) {
+    return {
+      statusCode: 400,
+      success: false,
+      message: "Password must be at least 8 characters",
+    };
+  }
+
+  const existingAdmin = await AdminModel.findOne({ email });
+  if (existingAdmin) {
+    return {
+      statusCode: 409,
+      success: false,
+      message: "An admin with this email already exists",
+    };
+  }
+
+  const hashedPassword = await bcrypt.hash(password, 10);
+
   try {
-
-    const { email, password } = body;
-
-
-    // Check fields
-    if (!email || !password) {
-      return {
-        success: false,
-        message: "Email and Password are required",
-      };
-    }
-
-
-    // Find admin by email
-    const admin = await AdminModel.findOne({
-      email: email.toLowerCase().trim(),
+    const admin = await AdminModel.create({
+      name,
+      email,
+      password: hashedPassword,
+      role: "admin",
     });
 
-
-    // Admin not found
-    if (!admin) {
-      return {
-        success: false,
-        message: "Invalid admin credentials",
-      };
-    }
-
-
-    // Compare password
-    const isMatch = await bcrypt.compare(
-      password,
-      admin.password
-    );
-
-
-    // Wrong password
-    if (!isMatch) {
-      return {
-        success: false,
-        message: "Invalid admin credentials",
-      };
-    }
-
-
-    // Create JWT
-    const token = jwt.sign(
-      {
-        id: admin._id,
-        email: admin.email,
-        role: "admin",
-      },
-
-      "XH1KSP_VDM",
-
-      {
-        expiresIn: "12h",
-      }
-    );
-
-
-    // Successful login
     return {
+      statusCode: 201,
       success: true,
-
-      message: "Admin Login Successful",
-
-      token: token,
-
+      message: "Admin created successfully",
       admin: {
         id: admin._id,
         name: admin.name,
@@ -84,18 +67,77 @@ const adminLogin = async (body) => {
         role: admin.role,
       },
     };
-
   } catch (error) {
+    if (error.code === 11000) {
+      return {
+        statusCode: 409,
+        success: false,
+        message: "An admin with this email already exists",
+      };
+    }
 
-    return {
-      success: false,
-      message: error.message,
-    };
-
+    throw error;
   }
 };
 
+const adminLogin = async (body = {}) => {
+  body = body && typeof body === "object" ? body : {};
+  const email =
+    typeof body.email === "string"
+      ? body.email.trim().toLowerCase()
+      : "";
+  const password =
+    typeof body.password === "string" ? body.password : "";
+
+  if (!email || !password) {
+    return {
+      statusCode: 400,
+      success: false,
+      message: "Email and password are required",
+    };
+  }
+
+  if (!process.env.JWT_SECRET) {
+    throw new Error("JWT_SECRET is not configured");
+  }
+
+  const admin = await AdminModel.findOne({ email });
+  if (
+    !admin ||
+    !(await bcrypt.compare(password, admin.password))
+  ) {
+    return {
+      statusCode: 401,
+      success: false,
+      message: "Invalid admin credentials",
+    };
+  }
+
+  const token = jwt.sign(
+    {
+      id: admin._id.toString(),
+      email: admin.email,
+      role: "admin",
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: "12h" }
+  );
+
+  return {
+    statusCode: 200,
+    success: true,
+    message: "Admin login successful",
+    token,
+    admin: {
+      id: admin._id,
+      name: admin.name,
+      email: admin.email,
+      role: "admin",
+    },
+  };
+};
 
 module.exports = {
+  addAdmin,
   adminLogin,
 };

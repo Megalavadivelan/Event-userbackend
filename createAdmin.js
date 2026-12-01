@@ -1,74 +1,42 @@
+require("dotenv").config();
+
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const AdminModel = require("./src/model/AdminModel");
 
-const MONGO_URL = "mongodb://localhost:27017/event_mngmt";
-
 const createAdmin = async () => {
-  try {
+  const name = (process.env.ADMIN_NAME || "").trim();
+  const email = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD || "";
 
-    // Connect MongoDB
-    await mongoose.connect(MONGO_URL);
-
-    console.log("MongoDB connected");
-
-
-    // Check if admin already exists
-    const existingAdmin = await AdminModel.findOne({
-      email: "admin@event.com"
-    });
-
-    if (existingAdmin) {
-
-      console.log("Admin already exists");
-
-      process.exit(0);
-    }
-
-
-    // Hash password
-    const hashedPassword =
-      await bcrypt.hash("Admin@123", 10);
-
-
-    // Create admin
-    const admin = new AdminModel({
-
-      name: "Administrator",
-
-      email: "admin@event.com",
-
-      password: hashedPassword,
-
-      role: "admin",
-
-    });
-
-
-    // Save admin
-    await admin.save();
-
-
-    console.log("Admin created successfully");
-
-    console.log("Email: admin@event.com");
-
-    console.log("Password: Admin@123");
-
-
-    process.exit(0);
-
-  } catch (error) {
-
-    console.log(
-      "Error creating admin:",
-      error
+  if (!process.env.MONGO_URI || !name || !email || !password) {
+    throw new Error(
+      "MONGO_URI, ADMIN_NAME, ADMIN_EMAIL, and ADMIN_PASSWORD must be configured"
     );
-
-    process.exit(1);
-
   }
+
+  await mongoose.connect(process.env.MONGO_URI);
+
+  const existingAdmin = await AdminModel.findOne({ email });
+  if (existingAdmin) {
+    console.log("Admin already exists");
+    return;
+  }
+
+  const hashedPassword = await bcrypt.hash(password, 10);
+  await AdminModel.create({
+    name,
+    email,
+    password: hashedPassword,
+    role: "admin",
+  });
+
+  console.log("Admin created successfully");
 };
 
-
-createAdmin();
+createAdmin()
+  .catch((error) => {
+    console.error("Error creating admin:", error.message);
+    process.exitCode = 1;
+  })
+  .finally(() => mongoose.disconnect());

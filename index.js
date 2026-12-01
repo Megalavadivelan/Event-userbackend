@@ -32,9 +32,9 @@ const allowedOrigins = [
   "https://event-user-one.vercel.app",
   "https://eventuser-two.vercel.app",
   "https://event-admin-one.vercel.app",
+  "https://event-user-git-main-megalav2112-5232.vercel.app",
   "http://localhost:5173",
-  "http://localhost:5174",
-  "https://userapi-alpha-nine.vercel.app/"
+  "http://localhost:5174"
 ];
 
 const corsOptions = {
