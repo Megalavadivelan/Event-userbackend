@@ -11,5 +11,4 @@ router.post(
   AdminController.addAdmin
 );
 router.post("/login", AdminController.adminLogin);
-
 module.exports = router;
