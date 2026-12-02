@@ -1,6 +1,7 @@
 const AdminModel = require("../model/AdminModel");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 
 const addAdmin = async (body = {}) => {
   body = body && typeof body === "object" ? body : {};
@@ -80,6 +81,43 @@ const addAdmin = async (body = {}) => {
   }
 };
 
+const setupFirstAdmin = async (body = {}, setupKey) => {
+  const expectedKey = process.env.ADMIN_SETUP_KEY;
+
+  if (!expectedKey) {
+    return {
+      statusCode: 503,
+      success: false,
+      message: "Admin setup is not configured",
+    };
+  }
+
+  const providedKey =
+    typeof setupKey === "string" ? Buffer.from(setupKey) : Buffer.alloc(0);
+  const configuredKey = Buffer.from(expectedKey);
+
+  if (
+    providedKey.length !== configuredKey.length ||
+    !crypto.timingSafeEqual(providedKey, configuredKey)
+  ) {
+    return {
+      statusCode: 401,
+      success: false,
+      message: "Valid admin setup key required",
+    };
+  }
+
+  if (await AdminModel.exists({})) {
+    return {
+      statusCode: 409,
+      success: false,
+      message: "Admin setup is already complete",
+    };
+  }
+
+  return addAdmin(body);
+};
+
 const adminLogin = async (body = {}) => {
   body = body && typeof body === "object" ? body : {};
   const email =
@@ -139,5 +177,6 @@ const adminLogin = async (body = {}) => {
 
 module.exports = {
   addAdmin,
+  setupFirstAdmin,
   adminLogin,
 };

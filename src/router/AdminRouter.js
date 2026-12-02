@@ -10,5 +10,6 @@ router.post(
   roleMiddleware("admin"),
   AdminController.addAdmin
 );
+router.post("/setup", AdminController.setupFirstAdmin);
 router.post("/login", AdminController.adminLogin);
 module.exports = router;

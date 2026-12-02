@@ -18,6 +18,22 @@ const addAdmin = async (req, res) => {
   }
 };
 
+const setupFirstAdmin = async (req, res) => {
+  try {
+    const result = await AdminService.setupFirstAdmin(
+      req.body,
+      req.get("x-admin-setup-key")
+    );
+    return sendServiceResult(res, result);
+  } catch (error) {
+    console.error("ADMIN SETUP ERROR:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to set up the first admin",
+    });
+  }
+};
+
 const adminLogin = async (req, res) => {
   try {
     const result = await AdminService.adminLogin(req.body);
@@ -33,5 +49,6 @@ const adminLogin = async (req, res) => {
 
 module.exports = {
   addAdmin,
+  setupFirstAdmin,
   adminLogin,
 };
