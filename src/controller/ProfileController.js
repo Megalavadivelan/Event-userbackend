@@ -28,8 +28,8 @@ const getProfile = async (req, res) => {
         email: user.email,
         role: user.role || "user",
         phone: user.phone || "",
-        profileImage:
-          user.profileImage || "",
+        profileImage: user.profileImage || "",
+        bio: user.bio || "",
         createdAt: user.createdAt,
       },
     });
@@ -54,15 +54,25 @@ const getProfile = async (req, res) => {
 
 const updateProfile = async (req, res) => {
   try {
-    const {
-      name,
-      phone,
-    } = req.body;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const { name, phone, bio } = body;
 
-    if (!name || !name.trim()) {
+    if (
+      (name !== undefined &&
+        (typeof name !== "string" || !name.trim())) ||
+      (phone !== undefined && typeof phone !== "string") ||
+      (bio !== undefined && typeof bio !== "string")
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Name is required",
+        message: "Name must be non-empty; phone and bio must be strings",
+      });
+    }
+
+    if (name === undefined && phone === undefined && bio === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one profile field is required",
       });
     }
 
@@ -78,10 +88,9 @@ const updateProfile = async (req, res) => {
       });
     }
 
-    user.name = name.trim();
-
-    user.phone =
-      phone ? phone.trim() : "";
+    if (name !== undefined) user.name = name.trim();
+    if (phone !== undefined) user.phone = phone.trim();
+    if (bio !== undefined) user.bio = bio.trim();
 
     await user.save();
 
@@ -96,8 +105,8 @@ const updateProfile = async (req, res) => {
         email: user.email,
         role: user.role || "user",
         phone: user.phone || "",
-        profileImage:
-          user.profileImage || "",
+        profileImage: user.profileImage || "",
+        bio: user.bio || "",
         createdAt: user.createdAt,
       },
     });

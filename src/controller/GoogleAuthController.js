@@ -55,16 +55,24 @@ const googleLogin = async (req, res) => {
         password: null,
         googleId,
         role: "user",
+        profileImage: picture || "",
       });
-    } else if (!user.googleId) {
-      // Link Google account to an existing verified email
-      user.googleId = googleId;
-      await user.save();
     } else if (user.googleId !== googleId) {
-      return res.status(409).json({
-        success: false,
-        message: "This email is linked to another Google account",
-      });
+      if (user.googleId) {
+        return res.status(409).json({
+          success: false,
+          message: "This email is linked to another Google account",
+        });
+      }
+
+      user.googleId = googleId;
+      if (!user.profileImage && picture) {
+        user.profileImage = picture;
+      }
+      await user.save();
+    } else if (!user.profileImage && picture) {
+      user.profileImage = picture;
+      await user.save();
     }
 
     // Generate JWT

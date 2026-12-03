@@ -1,9 +1,14 @@
 const mongoose = require("mongoose");
+require("dotenv").config();
 
-const mongoURI = "mongodb+srv://Megala:megala21@cluster0.nrxk7pd.mongodb.net/?appName=Cluster0"
+const mongoURI = process.env.MONGO_URI;
+
+if (!mongoURI) {
+  throw new Error("MONGO_URI is not defined");
+}
 
 mongoose
-  .connect(mongoURI)
+  .connect(mongoURI, { serverSelectionTimeoutMS: 10000 })
   .then(() => {
     console.log("MongoDB Atlas connected successfully");
   })
