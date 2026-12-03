@@ -1,11 +1,14 @@
 const express = require("express");
 
 const router = express.Router();
+const authMiddleware = require("../middleware/authmiddleware");
 
 const {
   createOrganizerRequest,
   getOrganizerRequests,
   getIndividualOrganizerRequest,
+  getMyOrganizerRequests,
+  updateOrganizerRequest,
 } = require("../controller/OrganizereqController");
 
 
@@ -15,7 +18,20 @@ const {
 
 router.post(
   "/create",
+  authMiddleware,
   createOrganizerRequest
+);
+
+router.get(
+  "/mine",
+  authMiddleware,
+  getMyOrganizerRequests
+);
+
+router.patch(
+  "/:id",
+  authMiddleware,
+  updateOrganizerRequest
 );
 
 

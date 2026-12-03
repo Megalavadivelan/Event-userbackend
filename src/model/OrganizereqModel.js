@@ -4,6 +4,13 @@ const mongoose = require("mongoose");
 const organizereqSchema =
   new mongoose.Schema(
     {
+      organizerUserId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Signup",
+        required: true,
+        index: true,
+      },
+
       organizerName: {
         type: String,
         required: true,
