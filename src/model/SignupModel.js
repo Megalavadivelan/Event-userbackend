@@ -38,6 +38,16 @@ const SignupSchema = new mongoose.Schema(
       default: "",
     },
 
+    location: {
+      type: String,
+      default: "",
+    },
+
+    aboutMe: {
+      type: String,
+      default: "",
+    },
+
     profileImage: {
       type: String,
       default: "",

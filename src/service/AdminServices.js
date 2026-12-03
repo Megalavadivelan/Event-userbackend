@@ -6,7 +6,9 @@ const crypto = require("crypto");
 
 const getAllUsers = async () => {
   const users = await SignupModel.find({})
-    .select("name email role phone profileImage bio createdAt updatedAt")
+    .select(
+      "name email role phone location aboutMe profileImage bio createdAt updatedAt"
+    )
     .sort({ createdAt: -1 })
     .lean();
 
@@ -15,7 +17,10 @@ const getAllUsers = async () => {
     success: true,
     message: "Users fetched successfully",
     count: users.length,
-    users,
+    users: users.map((user) => ({
+      ...user,
+      aboutMe: user.aboutMe || user.bio || "",
+    })),
   };
 };
 

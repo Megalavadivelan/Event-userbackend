@@ -28,8 +28,10 @@ const getProfile = async (req, res) => {
         email: user.email,
         role: user.role || "user",
         phone: user.phone || "",
+        location: user.location || "",
         profileImage: user.profileImage || "",
-        bio: user.bio || "",
+        aboutMe: user.aboutMe || user.bio || "",
+        bio: user.bio || user.aboutMe || "",
         createdAt: user.createdAt,
       },
     });
@@ -54,22 +56,42 @@ const getProfile = async (req, res) => {
 
 const updateProfile = async (req, res) => {
   try {
+    if (req.params.id && req.params.id !== req.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only update your own profile",
+      });
+    }
+
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const { name, phone, bio } = body;
+    const { name, email, phone, location, aboutMe, bio } = body;
+    const aboutMeValue = aboutMe !== undefined ? aboutMe : bio;
 
     if (
       (name !== undefined &&
         (typeof name !== "string" || !name.trim())) ||
+      (email !== undefined &&
+        (typeof email !== "string" ||
+          !email.trim() ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))) ||
       (phone !== undefined && typeof phone !== "string") ||
-      (bio !== undefined && typeof bio !== "string")
+      (location !== undefined && typeof location !== "string") ||
+      (aboutMeValue !== undefined && typeof aboutMeValue !== "string")
     ) {
       return res.status(400).json({
         success: false,
-        message: "Name must be non-empty; phone and bio must be strings",
+        message:
+          "Name and email must be valid; phone, location, and aboutMe must be strings",
       });
     }
 
-    if (name === undefined && phone === undefined && bio === undefined) {
+    if (
+      name === undefined &&
+      email === undefined &&
+      phone === undefined &&
+      location === undefined &&
+      aboutMeValue === undefined
+    ) {
       return res.status(400).json({
         success: false,
         message: "At least one profile field is required",
@@ -88,9 +110,29 @@ const updateProfile = async (req, res) => {
       });
     }
 
+    const normalizedEmail =
+      typeof email === "string" ? email.trim().toLowerCase() : undefined;
+    if (
+      normalizedEmail &&
+      (await SignupModel.exists({
+        _id: { $ne: user._id },
+        email: normalizedEmail,
+      }))
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Email address is already in use",
+      });
+    }
+
     if (name !== undefined) user.name = name.trim();
+    if (normalizedEmail !== undefined) user.email = normalizedEmail;
     if (phone !== undefined) user.phone = phone.trim();
-    if (bio !== undefined) user.bio = bio.trim();
+    if (location !== undefined) user.location = location.trim();
+    if (aboutMeValue !== undefined) {
+      user.aboutMe = aboutMeValue.trim();
+      user.bio = aboutMeValue.trim();
+    }
 
     await user.save();
 
@@ -105,8 +147,10 @@ const updateProfile = async (req, res) => {
         email: user.email,
         role: user.role || "user",
         phone: user.phone || "",
+        location: user.location || "",
         profileImage: user.profileImage || "",
-        bio: user.bio || "",
+        aboutMe: user.aboutMe || user.bio || "",
+        bio: user.bio || user.aboutMe || "",
         createdAt: user.createdAt,
       },
     });
@@ -116,6 +160,13 @@ const updateProfile = async (req, res) => {
       "UPDATE PROFILE ERROR:",
       error
     );
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "Email address is already in use",
+      });
+    }
 
     res.status(500).json({
       success: false,

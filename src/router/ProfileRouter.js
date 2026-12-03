@@ -117,6 +117,12 @@ router.put(
   updateProfile
 );
 
+router.put(
+  "/update/:id",
+  authMiddleware,
+  updateProfile
+);
+
 
 router.post(
   "/upload-dp",
