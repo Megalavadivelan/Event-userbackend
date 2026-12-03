@@ -4,6 +4,12 @@ const AdminController = require("../controller/AdminController");
 const authMiddleware = require("../middleware/authmiddleware");
 const roleMiddleware = require("../middleware/RoleMiddleware");
 
+router.get(
+  "/users",
+  authMiddleware,
+  roleMiddleware("admin"),
+  AdminController.getAllUsers
+);
 router.post(
   "/add",
   authMiddleware,

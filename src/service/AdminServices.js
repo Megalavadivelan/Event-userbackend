@@ -1,7 +1,23 @@
 const AdminModel = require("../model/AdminModel");
+const SignupModel = require("../model/SignupModel");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
+
+const getAllUsers = async () => {
+  const users = await SignupModel.find({})
+    .select("name email role phone profileImage bio createdAt updatedAt")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return {
+    statusCode: 200,
+    success: true,
+    message: "Users fetched successfully",
+    count: users.length,
+    users,
+  };
+};
 
 const addAdmin = async (body = {}) => {
   body = body && typeof body === "object" ? body : {};
@@ -176,6 +192,7 @@ const adminLogin = async (body = {}) => {
 };
 
 module.exports = {
+  getAllUsers,
   addAdmin,
   setupFirstAdmin,
   adminLogin,

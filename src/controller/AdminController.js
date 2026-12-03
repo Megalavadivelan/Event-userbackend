@@ -5,6 +5,19 @@ const sendServiceResult = (res, result) => {
   return res.status(statusCode).json(response);
 };
 
+const getAllUsers = async (req, res) => {
+  try {
+    const result = await AdminService.getAllUsers();
+    return sendServiceResult(res, result);
+  } catch (error) {
+    console.error("GET ALL USERS ERROR:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch users",
+    });
+  }
+};
+
 const addAdmin = async (req, res) => {
   try {
     const result = await AdminService.addAdmin(req.body);
@@ -48,6 +61,7 @@ const adminLogin = async (req, res) => {
 };
 
 module.exports = {
+  getAllUsers,
   addAdmin,
   setupFirstAdmin,
   adminLogin,
