@@ -11,6 +11,7 @@ const {
   getBookings,
   getIndividualBooking,
   getUserBookings,
+  resendBookingConfirmation,
 } = require("../controller/BookTicketController");
 
 // CREATE BOOKING - LOGIN REQUIRED
@@ -40,6 +41,18 @@ router.get(
   "/user/:userId",
   authMiddleware,
   getUserBookings
+);
+
+router.post(
+  "/resend-confirmation",
+  authMiddleware,
+  resendBookingConfirmation
+);
+
+router.post(
+  "/resend-confirmation/:bookingId",
+  authMiddleware,
+  resendBookingConfirmation
 );
 
 module.exports = router;
