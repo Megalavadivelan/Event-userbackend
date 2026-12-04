@@ -11,11 +11,6 @@ const {
   updateOrganizerRequest,
 } = require("../controller/OrganizereqController");
 
-
-// =====================================================
-// POST
-// =====================================================
-
 router.post(
   "/create",
   authMiddleware,

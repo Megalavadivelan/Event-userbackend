@@ -70,11 +70,46 @@ const organizereqSchema =
         type: String,
         default: "Pending",
       },
+
+      idempotencyKey: {
+        type: String,
+        select: false,
+      },
+
+      idempotencyPayloadHash: {
+        type: String,
+        select: false,
+      },
+
+      notificationEmailStatus: {
+        type: String,
+        enum: ["pending", "sending", "sent", "failed"],
+        default: "pending",
+        select: false,
+      },
+
+      notificationEmailAttemptedAt: {
+        type: Date,
+        select: false,
+      },
+
+      notificationEmailSentAt: {
+        type: Date,
+        select: false,
+      },
     },
     {
       timestamps: true,
     }
   );
+
+organizereqSchema.index(
+  { organizerUserId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+  }
+);
 
 
 module.exports =

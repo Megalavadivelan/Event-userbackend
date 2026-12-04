@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const crypto = require("crypto");
 const OrganizereqModel = require("../model/OrganizereqModel");
 
 const ORGANIZER_FIELDS = [
@@ -153,11 +154,62 @@ const isBeforeToday = (date) => {
   return eventDate < today;
 };
 
+const getIdempotencyPayloadHash = (fields) => {
+  const canonicalFields = Object.fromEntries(
+    ORGANIZER_FIELDS.filter((field) => fields[field] !== undefined).map(
+      (field) => [
+        field,
+        fields[field] instanceof Date
+          ? fields[field].toISOString()
+          : fields[field],
+      ]
+    )
+  );
+
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify(canonicalFields))
+    .digest("hex");
+};
+
+const findIdempotentRequest = async (
+  organizerUserId,
+  idempotencyKey,
+  model = OrganizereqModel
+) =>
+  model
+    .findOne({ organizerUserId, idempotencyKey })
+    .select("+idempotencyPayloadHash +notificationEmailStatus");
+
+const idempotencyReplayResult = (request, payloadHash) => {
+  if (request.idempotencyPayloadHash !== payloadHash) {
+    return {
+      success: false,
+      statusCode: 409,
+      message: "Idempotency key was already used for a different request",
+    };
+  }
+
+  return {
+    success: true,
+    statusCode: 200,
+    replayed: true,
+    notificationEmailStatus: request.notificationEmailStatus || "pending",
+    message: "Organizer request submitted successfully",
+    request,
+  };
+};
+
 // *=====================================================*
 // *POST ORGANIZER REQUEST*
 // *=====================================================*
 
-const createOrganizerRequestData = async (body, authenticatedUserId) => {
+const createOrganizerRequestData = async (
+  body,
+  authenticatedUserId,
+  idempotencyKey,
+  model = OrganizereqModel
+) => {
   const ownerError = getOwnerIdError(authenticatedUserId);
   if (ownerError) {
     return ownerError;
@@ -181,16 +233,107 @@ const createOrganizerRequestData = async (body, authenticatedUserId) => {
     };
   }
 
-  const request = await OrganizereqModel.create({
-    ...validation.fields,
-    organizerUserId: authenticatedUserId,
-  });
+  const normalizedIdempotencyKey =
+    typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
+  if (
+    normalizedIdempotencyKey &&
+    !/^[A-Za-z0-9._:-]{8,128}$/.test(normalizedIdempotencyKey)
+  ) {
+    return {
+      success: false,
+      statusCode: 400,
+      message: "Idempotency-Key must contain 8–128 valid characters",
+    };
+  }
+
+  const payloadHash = getIdempotencyPayloadHash(validation.fields);
+  if (normalizedIdempotencyKey) {
+    const existingRequest = await findIdempotentRequest(
+      authenticatedUserId,
+      normalizedIdempotencyKey,
+      model
+    );
+    if (existingRequest) {
+      return idempotencyReplayResult(existingRequest, payloadHash);
+    }
+  }
+
+  let request;
+  try {
+    request = await model.create({
+      ...validation.fields,
+      organizerUserId: authenticatedUserId,
+      ...(normalizedIdempotencyKey
+        ? {
+            idempotencyKey: normalizedIdempotencyKey,
+            idempotencyPayloadHash: payloadHash,
+          }
+        : {}),
+    });
+  } catch (error) {
+    if (error.code === 11000 && normalizedIdempotencyKey) {
+      const existingRequest = await findIdempotentRequest(
+        authenticatedUserId,
+        normalizedIdempotencyKey,
+        model
+      );
+      if (existingRequest) {
+        return idempotencyReplayResult(existingRequest, payloadHash);
+      }
+    }
+    throw error;
+  }
 
   return {
     success: true,
     message: "Organizer request submitted successfully",
     request,
+    replayed: false,
+    notificationEmailStatus: request.notificationEmailStatus || "pending",
   };
+};
+
+const claimNotificationEmail = async (
+  requestId,
+  model = OrganizereqModel
+) => {
+  const request = await model.findOneAndUpdate(
+    {
+      _id: requestId,
+      notificationEmailStatus: { $in: ["pending", "failed"] },
+    },
+    {
+      $set: {
+        notificationEmailStatus: "sending",
+        notificationEmailAttemptedAt: new Date(),
+      },
+    },
+    { new: true, projection: { _id: 1 } }
+  );
+
+  return Boolean(request);
+};
+
+const setNotificationEmailStatus = async (
+  requestId,
+  status,
+  model = OrganizereqModel
+) => {
+  if (!["sent", "failed"].includes(status)) {
+    throw new Error("Invalid notification email status");
+  }
+
+  const update = {
+    $set: { notificationEmailStatus: status },
+  };
+
+  if (status === "sent") {
+    update.$set.notificationEmailSentAt = new Date();
+  } else {
+    update.$unset = { notificationEmailSentAt: 1 };
+  }
+
+  return model.updateOne({ _id: requestId }, update);
 };
 
 const getMyOrganizerRequestsData = async (authenticatedUserId) => {
@@ -353,6 +496,8 @@ const getIndividualOrganizerRequestData = async (id) => {
 
 module.exports = {
   createOrganizerRequestData,
+  claimNotificationEmail,
+  setNotificationEmailStatus,
   getOrganizerRequestsData,
   getIndividualOrganizerRequestData,
   getMyOrganizerRequestsData,
