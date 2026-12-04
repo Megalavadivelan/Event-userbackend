@@ -2,6 +2,10 @@ const SignupModel = require("../model/SignupModel");
 const fs = require("fs");
 const path = require("path");
 const uploadDirectory = require("../uploadDirectory");
+const {
+  AVATAR_TYPES,
+  isValidProfileImage,
+} = require("../utils/avatarValidation");
 
 // ========================================
 // GET PROFILE
@@ -30,6 +34,7 @@ const getProfile = async (req, res) => {
         phone: user.phone || "",
         location: user.location || "",
         profileImage: user.profileImage || "",
+        avatarType: user.avatarType || "person",
         aboutMe: user.aboutMe || user.bio || "",
         bio: user.bio || user.aboutMe || "",
         createdAt: user.createdAt,
@@ -64,7 +69,16 @@ const updateProfile = async (req, res) => {
     }
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const { name, email, phone, location, aboutMe, bio } = body;
+    const {
+      name,
+      email,
+      phone,
+      location,
+      aboutMe,
+      bio,
+      profileImage,
+      avatarType,
+    } = body;
     const aboutMeValue = aboutMe !== undefined ? aboutMe : bio;
 
     if (
@@ -76,12 +90,14 @@ const updateProfile = async (req, res) => {
           !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))) ||
       (phone !== undefined && typeof phone !== "string") ||
       (location !== undefined && typeof location !== "string") ||
-      (aboutMeValue !== undefined && typeof aboutMeValue !== "string")
+      (aboutMeValue !== undefined && typeof aboutMeValue !== "string") ||
+      (profileImage !== undefined && !isValidProfileImage(profileImage)) ||
+      (avatarType !== undefined && !AVATAR_TYPES.includes(avatarType))
     ) {
       return res.status(400).json({
         success: false,
         message:
-          "Name and email must be valid; phone, location, and aboutMe must be strings",
+          "Profile fields must contain valid values, including a supported avatar image and avatar type.",
       });
     }
 
@@ -90,7 +106,9 @@ const updateProfile = async (req, res) => {
       email === undefined &&
       phone === undefined &&
       location === undefined &&
-      aboutMeValue === undefined
+      aboutMeValue === undefined &&
+      profileImage === undefined &&
+      avatarType === undefined
     ) {
       return res.status(400).json({
         success: false,
@@ -129,6 +147,8 @@ const updateProfile = async (req, res) => {
     if (normalizedEmail !== undefined) user.email = normalizedEmail;
     if (phone !== undefined) user.phone = phone.trim();
     if (location !== undefined) user.location = location.trim();
+    if (profileImage !== undefined) user.profileImage = profileImage.trim();
+    if (avatarType !== undefined) user.avatarType = avatarType;
     if (aboutMeValue !== undefined) {
       user.aboutMe = aboutMeValue.trim();
       user.bio = aboutMeValue.trim();
@@ -149,6 +169,7 @@ const updateProfile = async (req, res) => {
         phone: user.phone || "",
         location: user.location || "",
         profileImage: user.profileImage || "",
+        avatarType: user.avatarType || "person",
         aboutMe: user.aboutMe || user.bio || "",
         bio: user.bio || user.aboutMe || "",
         createdAt: user.createdAt,

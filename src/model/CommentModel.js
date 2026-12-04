@@ -27,6 +27,16 @@ const CommentSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    profileImage: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    avatarType: {
+      type: String,
+      enum: ["person", "boy", "girl"],
+      default: "person",
+    },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },

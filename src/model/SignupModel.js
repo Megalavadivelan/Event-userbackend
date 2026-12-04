@@ -53,6 +53,11 @@ const SignupSchema = new mongoose.Schema(
       default: "",
     },
 
+    avatarType: {
+      type: String,
+      enum: ["person", "boy", "girl"],
+    },
+
     bio: {
       type: String,
       default: "",

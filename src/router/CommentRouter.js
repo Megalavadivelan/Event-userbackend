@@ -1,9 +1,14 @@
 const express = require("express");
 const authMiddleware = require("../middleware/authmiddleware");
-const { createComment } = require("../controller/CommentController");
+const requireBearerToken = require("../middleware/requireBearerToken");
+const {
+  createComment,
+  getPublicComments,
+} = require("../controller/CommentController");
 
 const router = express.Router();
 
-router.post("/create", authMiddleware, createComment);
+router.post("/create", requireBearerToken, authMiddleware, createComment);
+router.get("/public", getPublicComments);
 
 module.exports = router;
