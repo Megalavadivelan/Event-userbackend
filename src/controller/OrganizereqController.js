@@ -7,10 +7,35 @@ const sendServiceError = (res, result, fallbackStatus = 400) =>
   res.status(result.statusCode || fallbackStatus).json(result);
 
 const logNotificationFailure = (message, error) => {
+  const details = {
+    name: error instanceof Error ? error.name : "UnknownError",
+  };
+  if (typeof error?.code === "string") {
+    details.code = error.code;
+  }
   console.error(
     message,
-    error instanceof Error ? error.name : "UnknownError"
+    details
   );
+};
+
+const getNotificationFailureMessage = (error) => {
+  switch (error?.code) {
+    case "MAIL_CONFIGURATION":
+      return "Request saved, but backend email settings are incomplete.";
+    case "EAUTH":
+      return "Request saved, but Gmail authentication failed. Use a Google App Password and check MAIL_USER.";
+    case "ETIMEDOUT":
+    case "ECONNECTION":
+    case "ECONNREFUSED":
+    case "ECONNRESET":
+    case "ESOCKET":
+      return "Request saved, but the SMTP connection failed. Check MAIL_HOST and MAIL_PORT.";
+    case "MAIL_RECIPIENT_REJECTED":
+      return "Request saved, but the recipient address was rejected by the mail provider.";
+    default:
+      return "Request saved, but the confirmation email could not be sent.";
+  }
 };
 
 const getPublicRequest = (request) => {
@@ -47,6 +72,7 @@ const createOrganizerRequestHandler = ({
     }
 
     let notificationEmailSent = result.notificationEmailStatus === "sent";
+    let notificationEmailError;
     if (!notificationEmailSent) {
       let claimed = false;
       try {
@@ -58,6 +84,8 @@ const createOrganizerRequestHandler = ({
           "ORGANIZER REQUEST EMAIL CLAIM ERROR:",
           error
         );
+        notificationEmailError =
+          "Request saved, but email delivery could not be started.";
       }
 
       if (claimed) {
@@ -83,6 +111,7 @@ const createOrganizerRequestHandler = ({
             "ORGANIZER REQUEST EMAIL DELIVERY ERROR:",
             error
           );
+          notificationEmailError = getNotificationFailureMessage(error);
           try {
             await organizerService.setNotificationEmailStatus(
               result.request._id,
@@ -95,15 +124,23 @@ const createOrganizerRequestHandler = ({
             );
           }
         }
+      } else if (!notificationEmailError) {
+        notificationEmailError =
+          "The confirmation email is already being processed. Please check again shortly.";
       }
     }
 
-    return res.status(result.replayed ? 200 : 201).json({
+    const responseBody = {
       success: true,
       message: result.message,
       request: getPublicRequest(result.request),
       notificationEmailSent,
-    });
+    };
+    if (notificationEmailError) {
+      responseBody.notificationEmailError = notificationEmailError;
+    }
+
+    return res.status(result.replayed ? 200 : 201).json(responseBody);
   } catch (error) {
     console.error(
       "ORGANIZER REQUEST CONTROLLER ERROR:",

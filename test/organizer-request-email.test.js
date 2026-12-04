@@ -4,6 +4,9 @@ const {
   createOrganizerRequestHandler,
 } = require("../src/controller/OrganizereqController");
 const { createOrganizerRequestData } = require("../src/service/OrganizereqService");
+const {
+  getTransporterOptions,
+} = require("../src/service/OrganizerRequestEmailService");
 
 const requestData = {
   organizerName: "Alex Organizer",
@@ -100,7 +103,9 @@ test("keeps the saved request successful when confirmation delivery fails", asyn
   const handler = createOrganizerRequestHandler({
     organizerService: service,
     async sendConfirmationEmail() {
-      throw new Error("SMTP unavailable");
+      const error = new Error("SMTP unavailable");
+      error.code = "EAUTH";
+      throw error;
     },
   });
   const res = response();
@@ -110,6 +115,7 @@ test("keeps the saved request successful when confirmation delivery fails", asyn
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.success, true);
   assert.equal(res.body.notificationEmailSent, false);
+  assert.match(res.body.notificationEmailError, /Gmail authentication failed/);
   assert.deepEqual(statuses, ["failed"]);
 });
 
@@ -205,4 +211,18 @@ test("uses the same saved request for a repeated idempotency key", async () => {
   assert.equal(retry.request._id, first.request._id);
   assert.equal(changedPayload.statusCode, 409);
   assert.equal(createCount, 1);
+});
+
+test("defaults to Gmail SMTP and removes spaces from Gmail app passwords", () => {
+  const options = getTransporterOptions({
+    MAIL_USER: "organizer@gmail.com",
+    MAIL_PASSWORD: "abcd efgh ijkl mnop",
+  });
+
+  assert.equal(options.host, "smtp.gmail.com");
+  assert.equal(options.port, 465);
+  assert.equal(options.secure, true);
+  assert.equal(options.auth.user, "organizer@gmail.com");
+  assert.equal(options.auth.pass, "abcdefghijklmnop");
+  assert.equal(options.from, "organizer@gmail.com");
 });
