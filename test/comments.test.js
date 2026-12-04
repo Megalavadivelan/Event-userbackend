@@ -51,10 +51,20 @@ test("creates a comment using the verified token user ID", async () => {
     async create(data) {
       savedData = data;
     },
-  }, userModel());
+  }, userModel({
+    name: "Account Profile Name",
+    email: "account@example.com",
+  }));
+  const submittedName = "Edited Comment Name";
+  const submittedEmail = "edited.contact@example.com";
   const req = {
     headers: { authorization: `Bearer ${token}` },
-    body: { ...validBody, userId: "507f1f77bcf86cd799439099" },
+    body: {
+      ...validBody,
+      name: `  ${submittedName}  `,
+      email: `  ${submittedEmail}  `,
+      userId: "507f1f77bcf86cd799439099",
+    },
   };
   const res = response();
   let handlerPromise;
@@ -69,8 +79,8 @@ test("creates a comment using the verified token user ID", async () => {
   assert.equal(res.statusCode, 201);
   assert.deepEqual(res.body, { success: true });
   assert.equal(savedData.userId, userId);
-  assert.equal(savedData.name, "Alex Example");
-  assert.equal(savedData.email, "alex@example.com");
+  assert.equal(savedData.name, submittedName);
+  assert.equal(savedData.email, submittedEmail);
   assert.equal(savedData.comment, "A useful comment.");
   assert.equal(savedData.profileImage, validBody.profileImage);
   assert.equal(savedData.avatarType, "boy");
@@ -113,6 +123,29 @@ test("rejects a role other than user or organizer", async () => {
 
   assert.equal(res.statusCode, 400);
   assert.match(res.body.errors.role, /exactly/);
+});
+
+test("rejects an empty name and malformed email", async () => {
+  const handler = createCommentHandler({
+    create() {
+      assert.fail("Database should not be called for invalid input");
+    },
+  });
+
+  for (const { body, field } of [
+    { body: { ...validBody, name: "   " }, field: "name" },
+    { body: { ...validBody, email: "not-an-email" }, field: "email" },
+    { body: { ...validBody, email: "   " }, field: "email" },
+  ]) {
+    const res = response();
+    await handler(
+      { userId: "507f1f77bcf86cd799439011", body },
+      res
+    );
+
+    assert.equal(res.statusCode, 400);
+    assert.ok(res.body.errors[field]);
+  }
 });
 
 test("rejects comments longer than 100 words", async () => {

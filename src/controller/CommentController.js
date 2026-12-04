@@ -17,8 +17,9 @@ const createCommentHandler = (
   }
 
   const body = req.body || {};
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const email = typeof body.email === "string" ? body.email.trim() : "";
+  const submittedName = typeof body.name === "string" ? body.name.trim() : "";
+  const submittedEmail =
+    typeof body.email === "string" ? body.email.trim() : "";
   const comment =
     typeof body.comment === "string" ? body.comment.trim() : "";
   const role = body.role;
@@ -28,15 +29,15 @@ const createCommentHandler = (
     body.avatarType === undefined ? "" : body.avatarType;
   const errors = {};
 
-  if (!name) {
+  if (!submittedName) {
     errors.name = "Name is required.";
   }
 
   if (
     typeof body.email !== "string" ||
-    !email ||
-    email.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    !submittedEmail ||
+    submittedEmail.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(submittedEmail)
   ) {
     errors.email = "A valid email is required.";
   }
@@ -94,8 +95,8 @@ const createCommentHandler = (
 
     await model.create({
       userId: req.userId,
-      name,
-      email: email.toLowerCase(),
+      name: submittedName,
+      email: submittedEmail.toLowerCase(),
       role,
       comment,
       profileImage,
