@@ -24,6 +24,16 @@ const AttendeeSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+
+    ticketId: {
+      type: String,
+      trim: true,
+    },
+
+    seatNumber: {
+      type: String,
+      trim: true,
+    },
   },
   {
     _id: true,
@@ -175,6 +185,22 @@ const BookTicketSchema = new mongoose.Schema(
 
   {
     timestamps: true,
+  }
+);
+
+BookTicketSchema.index(
+  { "attendees.ticketId": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "attendees.ticketId": { $type: "string" } },
+  }
+);
+
+BookTicketSchema.index(
+  { eventId: 1, "attendees.seatNumber": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "attendees.seatNumber": { $type: "string" } },
   }
 );
 

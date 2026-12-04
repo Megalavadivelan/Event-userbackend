@@ -2,10 +2,10 @@
   "name": "backend",
   "version": "1.0.0",
   "description": "",
- "main": "index.js",
-"scripts": {
-  "test": "node --test",
-  "start": "node index.js"
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "node index.js"
   },
   "keywords": [],
   "author": "",
@@ -21,6 +21,7 @@
     "mongoose": "^9.9.1",
     "multer": "^2.3.0",
     "multer-storage-cloudinary": "^2.2.1",
-    "nodemailer": "^10.3.1"
+    "nodemailer": "^10.3.1",
+    "qrcode": "^1.5.4"
   }
 }

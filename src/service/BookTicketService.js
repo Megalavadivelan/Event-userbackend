@@ -1,14 +1,28 @@
 
 const mongoose = require("mongoose");
+const crypto = require("crypto");
 
 const BookTicketModel = require("../model/BookTicketModel");
 const SignupModel = require("../model/SignupModel");
+const EventModel = require("../model/EventModel");
+const {
+  sendBookingConfirmationEmails,
+} = require("./BookingEmailService");
 
 // =====================================================
 // CREATE BOOKING
 // =====================================================
 
-const createBookingData = async (body, authenticatedUserId) => {
+const createBookingData = async (
+  body,
+  authenticatedUserId,
+  {
+    bookingModel = BookTicketModel,
+    userModel = SignupModel,
+    eventModel = EventModel,
+    sendBookingEmails = sendBookingConfirmationEmails,
+  } = {}
+) => {
   try {
     const {
       eventId,
@@ -26,7 +40,7 @@ const createBookingData = async (body, authenticatedUserId) => {
       return { success: false, message: "Invalid authenticated user ID." };
     }
 
-    const user = await SignupModel.findById(authenticatedUserId);
+    const user = await userModel.findById(authenticatedUserId);
 
     if (!user) {
       return { success: false, message: "Authenticated user not found." };
@@ -60,7 +74,15 @@ const createBookingData = async (body, authenticatedUserId) => {
     for (let i = 0; i < attendees.length; i++) {
       const attendee = attendees[i];
 
-      if (!attendee || !attendee.name || !attendee.email || !attendee.phone) {
+      if (
+        !attendee ||
+        typeof attendee.name !== "string" ||
+        !attendee.name.trim() ||
+        typeof attendee.email !== "string" ||
+        !attendee.email.trim() ||
+        typeof attendee.phone !== "string" ||
+        !attendee.phone.trim()
+      ) {
         return {
           success: false,
           message: `Name, email and phone are required for attendee ${i + 1}.`,
@@ -69,7 +91,7 @@ const createBookingData = async (body, authenticatedUserId) => {
 
       const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-      if (!emailPattern.test(attendee.email)) {
+      if (!emailPattern.test(attendee.email.trim())) {
         return {
           success: false,
           message: `Invalid email for attendee ${i + 1}.`,
@@ -78,7 +100,7 @@ const createBookingData = async (body, authenticatedUserId) => {
 
       const phonePattern = /^[6-9]\d{9}$/;
 
-      if (!phonePattern.test(attendee.phone)) {
+      if (!phonePattern.test(attendee.phone.trim())) {
         return {
           success: false,
           message: `Invalid phone number for attendee ${i + 1}.`,
@@ -94,7 +116,37 @@ const createBookingData = async (body, authenticatedUserId) => {
 
     const totalAmount = price * ticketCount;
 
-    const booking = await BookTicketModel.create({
+    let seatAllocationQuery = eventModel.findOneAndUpdate(
+      { _id: eventId },
+      { $inc: { allocatedSeatCount: ticketCount } },
+      { new: true }
+    );
+    if (typeof seatAllocationQuery.select === "function") {
+      seatAllocationQuery = seatAllocationQuery.select(
+        "+allocatedSeatCount"
+      );
+    }
+
+    const allocatedEvent = await seatAllocationQuery;
+    if (!allocatedEvent) {
+      return { success: false, message: "Event not found." };
+    }
+
+    const lastAllocatedSeat = Number(allocatedEvent.allocatedSeatCount);
+    if (!Number.isInteger(lastAllocatedSeat) || lastAllocatedSeat < ticketCount) {
+      throw new Error("Unable to allocate seats for this event.");
+    }
+
+    const firstAllocatedSeat = lastAllocatedSeat - ticketCount + 1;
+    const allocatedAttendees = attendees.map((attendee, index) => ({
+      name: attendee.name.trim(),
+      email: attendee.email.trim().toLowerCase(),
+      phone: attendee.phone.trim(),
+      ticketId: crypto.randomUUID(),
+      seatNumber: `S-${String(firstAllocatedSeat + index).padStart(4, "0")}`,
+    }));
+
+    const booking = await bookingModel.create({
       userId,
       userName,
       userEmail,
@@ -106,15 +158,37 @@ const createBookingData = async (body, authenticatedUserId) => {
       eventCategory: eventCategory || "Event",
       ticketPrice: price,
       numberOfTickets: ticketCount,
-      attendees,
+      attendees: allocatedAttendees,
       totalAmount,
       status: "Confirmed",
     });
+
+    let emailDelivery = {
+      recipientCount: new Set(
+        allocatedAttendees.map((attendee) => attendee.email)
+      ).size,
+      sentCount: 0,
+      failedCount: 0,
+    };
+    try {
+      emailDelivery = await sendBookingEmails(booking);
+    } catch (error) {
+      console.error("BOOKING CONFIRMATION EMAIL ERROR:", {
+        name: error instanceof Error ? error.name : "UnknownError",
+        ...(typeof error?.code === "string" ? { code: error.code } : {}),
+      });
+      emailDelivery = {
+        ...emailDelivery,
+        failedCount: emailDelivery.recipientCount,
+      };
+    }
 
     return {
       success: true,
       message: "Ticket booked successfully.",
       booking,
+      confirmationEmailsSent: emailDelivery.failedCount === 0,
+      emailDelivery,
     };
   } catch (error) {
     console.error("CREATE BOOKING ERROR:", error);

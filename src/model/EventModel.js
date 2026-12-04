@@ -41,6 +41,12 @@ const eventSchema = new mongoose.Schema(
       required: true,
     },
 
+    allocatedSeatCount: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+
     status: {
       type: String,
       required: true,
