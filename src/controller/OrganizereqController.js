@@ -33,6 +33,8 @@ const getNotificationFailureMessage = (error) => {
       return "Request saved, but the SMTP connection failed. Check MAIL_HOST and MAIL_PORT.";
     case "MAIL_RECIPIENT_REJECTED":
       return "Request saved, but the recipient address was rejected by the mail provider.";
+    case "MAIL_RECIPIENT_MISSING":
+      return "Request saved, but the authenticated account email was unavailable.";
     default:
       return "Request saved, but the confirmation email could not be sent.";
   }
@@ -91,8 +93,11 @@ const createOrganizerRequestHandler = ({
       if (claimed) {
         try {
           await sendConfirmationEmail({
-            to: result.request.email,
+            to: req.userEmail,
             organizerName: result.request.organizerName,
+            emailAddress: req.userEmail,
+            submittedAt: result.request.createdAt,
+            status: result.request.status,
             requestId: result.request._id.toString(),
           });
           notificationEmailSent = true;

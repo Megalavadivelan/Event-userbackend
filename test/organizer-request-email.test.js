@@ -27,6 +27,8 @@ const savedRequest = () => ({
   _id: { toString: () => "507f1f77bcf86cd799439011" },
   email: requestData.email,
   organizerName: requestData.organizerName,
+  createdAt: new Date("2030-08-15T10:00:00.000Z"),
+  status: "Pending",
 });
 
 const response = () => ({
@@ -79,15 +81,22 @@ test("sends confirmation after saving and reports successful delivery", async ()
   const handler = createOrganizerRequestHandler({
     organizerService: service,
     async sendConfirmationEmail(email) {
-      assert.equal(email.to, requestData.email);
+      assert.equal(email.to, "alex.account@example.com");
+      assert.equal(email.emailAddress, "alex.account@example.com");
       assert.equal(email.organizerName, requestData.organizerName);
+      assert.equal(email.submittedAt.toISOString(), "2030-08-15T10:00:00.000Z");
+      assert.equal(email.status, "Pending");
       assert.equal(email.requestId, "507f1f77bcf86cd799439011");
       callOrder.push("email-sent");
     },
   });
   const res = response();
 
-  await handler({ body: requestData, userId: "user-1" }, res);
+  await handler({
+    body: requestData,
+    userId: "user-1",
+    userEmail: "alex.account@example.com",
+  }, res);
 
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.success, true);
@@ -230,12 +239,27 @@ test("defaults to Gmail SMTP and removes spaces from Gmail app passwords", () =>
 });
 
 test("builds a personalized rocket-themed email and escapes the greeting", () => {
-  const email = createConfirmationEmail("Alex <script>alert('x')</script>");
+  const email = createConfirmationEmail({
+    organizerName: "Alex <script>alert('x')</script>",
+    emailAddress: "alex&team@example.com",
+    submittedAt: "2030-08-15T10:00:00.000Z",
+    status: "Pending",
+  });
 
-  assert.equal(email.subject, "Event organizer request received");
-  assert.match(email.text, /^Hi Alex <script>alert\('x'\)<\/script>,/);
-  assert.match(email.html, /Your idea is cleared for takeoff!/);
+  assert.equal(
+    email.subject,
+    "Your Organizer Request Has Been Received – Eventora 🚀"
+  );
+  assert.match(email.text, /^Hello Alex <script>alert\('x'\)<\/script>,/);
+  assert.match(email.text, /Email Address: alex&team@example\.com/);
+  assert.match(email.text, /Request Submission Date: August 15, 2030/);
+  assert.match(email.text, /Request Status: Pending Review/);
+  assert.match(email.html, /Your Journey<br>Starts Here!/);
+  assert.match(email.html, /#080611/);
   assert.match(email.html, /&#128640;/);
   assert.match(email.html, /Alex &lt;script&gt;alert\(&#39;x&#39;\)&lt;\/script&gt;/);
+  assert.match(email.html, /alex&amp;team@example\.com/);
+  assert.match(email.html, /Request Submission Date[\s\S]*August 15, 2030/);
+  assert.match(email.html, /Request Status[\s\S]*Pending Review/);
   assert.doesNotMatch(email.html, /<script>alert/);
 });
