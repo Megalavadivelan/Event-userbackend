@@ -5,6 +5,7 @@ const {
 } = require("../src/controller/OrganizereqController");
 const { createOrganizerRequestData } = require("../src/service/OrganizereqService");
 const {
+  createConfirmationEmail,
   getTransporterOptions,
 } = require("../src/service/OrganizerRequestEmailService");
 
@@ -79,6 +80,7 @@ test("sends confirmation after saving and reports successful delivery", async ()
     organizerService: service,
     async sendConfirmationEmail(email) {
       assert.equal(email.to, requestData.email);
+      assert.equal(email.organizerName, requestData.organizerName);
       assert.equal(email.requestId, "507f1f77bcf86cd799439011");
       callOrder.push("email-sent");
     },
@@ -225,4 +227,15 @@ test("defaults to Gmail SMTP and removes spaces from Gmail app passwords", () =>
   assert.equal(options.auth.user, "organizer@gmail.com");
   assert.equal(options.auth.pass, "abcdefghijklmnop");
   assert.equal(options.from, "organizer@gmail.com");
+});
+
+test("builds a personalized rocket-themed email and escapes the greeting", () => {
+  const email = createConfirmationEmail("Alex <script>alert('x')</script>");
+
+  assert.equal(email.subject, "Event organizer request received");
+  assert.match(email.text, /^Hi Alex <script>alert\('x'\)<\/script>,/);
+  assert.match(email.html, /Your idea is cleared for takeoff!/);
+  assert.match(email.html, /&#128640;/);
+  assert.match(email.html, /Alex &lt;script&gt;alert\(&#39;x&#39;\)&lt;\/script&gt;/);
+  assert.doesNotMatch(email.html, /<script>alert/);
 });

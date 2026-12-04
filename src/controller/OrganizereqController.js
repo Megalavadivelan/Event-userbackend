@@ -92,6 +92,7 @@ const createOrganizerRequestHandler = ({
         try {
           await sendConfirmationEmail({
             to: result.request.email,
+            organizerName: result.request.organizerName,
             requestId: result.request._id.toString(),
           });
           notificationEmailSent = true;
