@@ -1,13 +1,9 @@
 
 const mongoose = require("mongoose");
-const crypto = require("crypto");
 
 const BookTicketModel = require("../model/BookTicketModel");
 const SignupModel = require("../model/SignupModel");
 const EventModel = require("../model/EventModel");
-const {
-  sendBookingConfirmationEmails,
-} = require("./BookingEmailService");
 
 // =====================================================
 // CREATE BOOKING
@@ -20,7 +16,6 @@ const createBookingData = async (
     bookingModel = BookTicketModel,
     userModel = SignupModel,
     eventModel = EventModel,
-    sendBookingEmails = sendBookingConfirmationEmails,
   } = {}
 ) => {
   try {
@@ -142,7 +137,6 @@ const createBookingData = async (
       name: attendee.name.trim(),
       email: attendee.email.trim().toLowerCase(),
       phone: attendee.phone.trim(),
-      ticketId: crypto.randomUUID(),
       seatNumber: `S-${String(firstAllocatedSeat + index).padStart(4, "0")}`,
     }));
 
@@ -163,32 +157,10 @@ const createBookingData = async (
       status: "Confirmed",
     });
 
-    let emailDelivery = {
-      recipientCount: new Set(
-        allocatedAttendees.map((attendee) => attendee.email)
-      ).size,
-      sentCount: 0,
-      failedCount: 0,
-    };
-    try {
-      emailDelivery = await sendBookingEmails(booking);
-    } catch (error) {
-      console.error("BOOKING CONFIRMATION EMAIL ERROR:", {
-        name: error instanceof Error ? error.name : "UnknownError",
-        ...(typeof error?.code === "string" ? { code: error.code } : {}),
-      });
-      emailDelivery = {
-        ...emailDelivery,
-        failedCount: emailDelivery.recipientCount,
-      };
-    }
-
     return {
       success: true,
       message: "Ticket booked successfully.",
       booking,
-      confirmationEmailsSent: emailDelivery.failedCount === 0,
-      emailDelivery,
     };
   } catch (error) {
     console.error("CREATE BOOKING ERROR:", error);
