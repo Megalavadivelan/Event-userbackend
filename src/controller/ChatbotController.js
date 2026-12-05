@@ -38,6 +38,18 @@ function validateChatRequest(body) {
     ) {
       return "Each history item must have a valid user or assistant role and message.";
     }
+
+    if (
+      item.eventIds !== undefined &&
+      (item.role !== "assistant" ||
+        !Array.isArray(item.eventIds) ||
+        item.eventIds.length > 2 ||
+        item.eventIds.some(
+          (eventId) => typeof eventId !== "string" || eventId.length > 100
+        ))
+    ) {
+      return "Assistant event context must contain no more than two valid event IDs.";
+    }
   }
 
   if (

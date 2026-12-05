@@ -1,54 +1,10 @@
 const EventModel = require("../model/EventModel");
+const {
+  resolveChatbotResponse,
+  selectEventList,
+} = require("./ChatbotKnowledge");
 
-const MAX_EVENTS_IN_CONTEXT = 25;
-const MAX_EVENTS_IN_RESPONSE = 8;
 const MAX_DESCRIPTION_LENGTH = 1200;
-
-const STOP_WORDS = new Set([
-  "a",
-  "about",
-  "an",
-  "and",
-  "are",
-  "can",
-  "could",
-  "for",
-  "find",
-  "give",
-  "hello",
-  "hey",
-  "hi",
-  "i",
-  "in",
-  "is",
-  "it",
-  "know",
-  "me",
-  "of",
-  "please",
-  "show",
-  "tell",
-  "the",
-  "there",
-  "to",
-  "what",
-  "when",
-  "where",
-  "which",
-  "with",
-  "you",
-  "your",
-  "event",
-  "events",
-]);
-
-const CATEGORY_ALIASES = {
-  tech: "technology",
-  technological: "technology",
-  sport: "sports",
-  culture: "cultural",
-  businesses: "business",
-};
 
 class ChatbotServiceError extends Error {
   constructor(
@@ -258,197 +214,8 @@ function normalizeEvent(event, now, timeZone) {
   };
 }
 
-function getCategoryTerms(message) {
-  const categories = [
-    "technology",
-    "sports",
-    "education",
-    "cultural",
-    "business",
-    "music",
-    "workshop",
-    "entertainment",
-  ];
-  const terms = new Set();
-  const normalizedMessage = message.toLowerCase();
-
-  for (const category of categories) {
-    if (normalizedMessage.includes(category)) {
-      terms.add(category);
-    }
-  }
-
-  for (const [alias, category] of Object.entries(CATEGORY_ALIASES)) {
-    if (new RegExp(`\\b${alias}\\b`, "i").test(message)) {
-      terms.add(category);
-    }
-  }
-
-  return terms;
-}
-
-function scoreEvent(event, message) {
-  const normalizedMessage = message.toLowerCase();
-  const name = event.name.toLowerCase();
-  const category = event.category.toLowerCase();
-  const searchableFields = [
-    { value: name, weight: 5 },
-    { value: category, weight: 5 },
-    { value: event.date.toLowerCase(), weight: 3 },
-    { value: event.time.toLowerCase(), weight: 3 },
-    { value: event.venue.toLowerCase(), weight: 2 },
-    { value: event.location.toLowerCase(), weight: 2 },
-    { value: event.description.toLowerCase(), weight: 1 },
-  ];
-  const tokens = normalizedMessage.match(/[a-z0-9]+/g) || [];
-  let score = normalizedMessage.includes(name) && name.length > 2 ? 12 : 0;
-
-  for (const token of tokens) {
-    const canonicalToken = CATEGORY_ALIASES[token] || token;
-
-    if (STOP_WORDS.has(token)) {
-      continue;
-    }
-
-    for (const field of searchableFields) {
-      if (field.value.includes(canonicalToken)) {
-        score += field.weight;
-      }
-    }
-
-    if (event.status.toLowerCase() === canonicalToken) {
-      score += 4;
-    }
-  }
-
-  const requestedCategories = getCategoryTerms(normalizedMessage);
-  if (
-    requestedCategories.size &&
-    requestedCategories.has(category.toLowerCase())
-  ) {
-    score += 10;
-  }
-
-  const requestedStatus = ["upcoming", "ongoing", "completed"].find((status) =>
-    normalizedMessage.includes(status)
-  );
-  if (requestedStatus && event.status.toLowerCase() === requestedStatus) {
-    score += 5;
-  }
-
-  return score;
-}
-
-function getLocalDate(timestamp, timeZone) {
-  const parts = getZonedParts(timestamp, timeZone);
-  return [
-    String(parts.year).padStart(4, "0"),
-    String(parts.month).padStart(2, "0"),
-    String(parts.day).padStart(2, "0"),
-  ].join("-");
-}
-
-function shiftDate(dateValue, days) {
-  const [year, month, day] = dateValue.split("-").map(Number);
-  const shifted = new Date(Date.UTC(year, month - 1, day + days));
-
-  return [
-    String(shifted.getUTCFullYear()).padStart(4, "0"),
-    String(shifted.getUTCMonth() + 1).padStart(2, "0"),
-    String(shifted.getUTCDate()).padStart(2, "0"),
-  ].join("-");
-}
-
-function getRequestedDateRange(message, now, timeZone) {
-  const normalizedMessage = message.toLowerCase();
-  const today = getLocalDate(now.getTime(), timeZone);
-
-  if (/\btoday\b/.test(normalizedMessage)) {
-    return { start: today, end: today };
-  }
-  if (/\btomorrow\b/.test(normalizedMessage)) {
-    const tomorrow = shiftDate(today, 1);
-    return { start: tomorrow, end: tomorrow };
-  }
-  if (/\bnext week\b/.test(normalizedMessage)) {
-    const dayOfWeek = new Date(`${today}T00:00:00Z`).getUTCDay();
-    const daysUntilNextMonday = ((8 - dayOfWeek) % 7) || 7;
-    const start = shiftDate(today, daysUntilNextMonday);
-
-    return { start, end: shiftDate(start, 6) };
-  }
-  if (/\bthis week\b/.test(normalizedMessage)) {
-    const dayOfWeek = new Date(`${today}T00:00:00Z`).getUTCDay();
-    const daysSinceMonday = (dayOfWeek + 6) % 7;
-
-    return { start: shiftDate(today, -daysSinceMonday), end: shiftDate(today, 6 - daysSinceMonday) };
-  }
-  if (/\bthis month\b/.test(normalizedMessage)) {
-    const [year, month] = today.split("-").map(Number);
-    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-
-    return {
-      start: `${year}-${String(month).padStart(2, "0")}-01`,
-      end: `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
-    };
-  }
-
-  return null;
-}
-
 function selectRelevantEvents(events, message, now = new Date(), timeZone = "UTC") {
-  const normalizedMessage = message.toLowerCase();
-  const listAll = /\b(all|every|list|listed|happening|available)\b/.test(
-    normalizedMessage
-  );
-  const requestedCategories = getCategoryTerms(normalizedMessage);
-  const requestedStatus = ["upcoming", "ongoing", "completed"].find((status) =>
-    normalizedMessage.includes(status)
-  );
-  const scored = events
-    .map((event) => ({ event, score: scoreEvent(event, normalizedMessage) }))
-    .filter(({ event }) => {
-      const categoryMatches =
-        !requestedCategories.size ||
-        requestedCategories.has(event.category.toLowerCase());
-      const statusMatches =
-        !requestedStatus || event.status.toLowerCase() === requestedStatus;
-
-      return categoryMatches && statusMatches;
-    })
-    .sort((left, right) => right.score - left.score);
-  const requestedDateRange = getRequestedDateRange(
-    normalizedMessage,
-    now,
-    timeZone
-  );
-
-  if (requestedDateRange) {
-    return scored
-      .filter(({ event }) => {
-        const eventDate = event.startsAt
-          ? getLocalDate(new Date(event.startsAt).getTime(), timeZone)
-          : event.date.slice(0, 10);
-
-        return (
-          eventDate >= requestedDateRange.start &&
-          eventDate <= requestedDateRange.end
-        );
-      })
-      .map(({ event }) => event);
-  }
-
-  const matches = scored.filter(({ score }) => score > 0);
-
-  if (matches.length) {
-    return matches.map(({ event }) => event);
-  }
-
-  if (listAll || requestedCategories.size || requestedStatus) {
-    return scored.map(({ event }) => event);
-  }
-
-  return [];
+  return selectEventList(events, message, now, timeZone) || [];
 }
 
 function createChatbotService({
@@ -460,6 +227,28 @@ function createChatbotService({
 } = {}) {
   return {
     async ask({ message, history = [], timeZone = "UTC" }) {
+      const eventDocuments = await eventModel
+        .find({})
+        .select(
+          "name eventName category eventCategory eventType date eventDate time eventTime venue location eventLocation description eventDescription status"
+        )
+        .lean();
+      const currentTime = now();
+      const events = eventDocuments.map((event) =>
+        normalizeEvent(event, currentTime, timeZone)
+      );
+      const resolved = resolveChatbotResponse({
+        message,
+        history,
+        events,
+        now: currentTime,
+        timeZone,
+      });
+
+      if (!resolved.useModel) {
+        return resolved;
+      }
+
       const configuredApiKey =
         apiKey === undefined ? process.env.GEMINI_API_KEY : apiKey;
       const configuredModel =
@@ -487,37 +276,13 @@ function createChatbotService({
         });
       }
 
-      const eventDocuments = await eventModel
-        .find({})
-        .select(
-          "name eventName category eventCategory eventType date eventDate time eventTime venue location eventLocation description eventDescription status"
-        )
-        .lean();
-      const currentTime = now();
-      const events = eventDocuments.map((event) =>
-        normalizeEvent(event, currentTime, timeZone)
-      );
-      const recentUserContext = history
-        .filter((item) => item.role === "user")
-        .slice(-3)
-        .map((item) => item.content);
-      const searchQuery = [...recentUserContext, message].join(" ");
-      const relevantEvents = selectRelevantEvents(
-        events,
-        searchQuery,
-        currentTime,
-        timeZone
-      );
-      const contextEvents = relevantEvents.slice(0, MAX_EVENTS_IN_CONTEXT);
-      const publicEvents = contextEvents.slice(0, MAX_EVENTS_IN_RESPONSE);
       const systemMessage = [
         "You are Eventora's event assistant for the User Side website.",
-        "Answer naturally and concisely using only the supplied event records.",
-        "Never invent event names, categories, dates, times, locations, descriptions, statuses, or countdowns.",
-        "If no supplied event matches, say so and ask the user to try another event name or category.",
-        "Use each event's supplied status and countdown. Interpret event dates and times in the user's supplied time zone.",
+        "Give a concise overview of only the one verified event supplied below.",
+        "Do not introduce other events, repeat conversation history, or add facts not present in the record.",
+        "Use the language of the user's message when possible.",
         `Current time: ${currentTime.toISOString()}. User time zone: ${timeZone}.`,
-        `Event records: ${JSON.stringify(contextEvents)}`,
+        `Verified event record: ${JSON.stringify(resolved.event)}`,
       ].join("\n");
       let providerResponse;
 
@@ -536,13 +301,7 @@ function createChatbotService({
               systemInstruction: {
                 parts: [{ text: systemMessage }],
               },
-              contents: [
-                ...history.map((item) => ({
-                  role: item.role === "assistant" ? "model" : "user",
-                  parts: [{ text: item.content }],
-                })),
-                { role: "user", parts: [{ text: message }] },
-              ],
+              contents: [{ role: "user", parts: [{ text: message }] }],
               generationConfig: {
                 maxOutputTokens: 700,
               },
@@ -619,7 +378,7 @@ function createChatbotService({
 
       return {
         answer: answer.trim(),
-        events: publicEvents,
+        events: resolved.events,
       };
     },
   };

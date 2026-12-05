@@ -2,9 +2,12 @@
 
 ## Eventora AI chatbot
 
-The authenticated `POST /chatbot/ask` endpoint reads event records through the
-existing User Side Event model and MongoDB connection. It returns an answer and
-matching public event details, including status and an upcoming-event countdown.
+The authenticated `POST /chatbot/ask` endpoint reads the existing User Side
+Event collection. Event names, categories, dates, statuses, and countdowns are
+matched and filtered deterministically; individual facts and verified Eventora
+help answers are returned without asking Gemini to infer database values.
+Gemini receives only the single matched event when a natural-language overview
+is needed. The response remains `{ success, answer, events }`.
 
 Configure `GEMINI_API_KEY` in the backend environment. `GEMINI_MODEL` is
 optional and defaults to `gemini-3.5-flash-lite`. For local development, put
@@ -22,3 +25,7 @@ through this chatbot unless that use is disclosed and appropriate.
 The User Side frontend defaults to `https://event-userbackend.vercel.app`.
 Set `VITE_USER_API_URL` to the User Side API base URL only when using a local or
 alternate backend deployment.
+
+Chatbot request logs contain only the method, path (without query parameters),
+HTTP status, and a fixed or sanitized response message. They never include
+request bodies, bearer tokens, or provider credentials.

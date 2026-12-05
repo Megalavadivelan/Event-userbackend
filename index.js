@@ -23,8 +23,11 @@ const OrganizereqRouter = require("./src/router/OrganizereqRouter");
 const BookTicketRouter = require("./src/router/BookTicketRouter");
 const CommentRouter = require("./src/router/CommentRouter");
 const ChatbotRouter = require("./src/router/ChatbotRouter");
+const chatbotRequestLogger = require("./src/middleware/chatbotRequestLogger");
 
 const app = express();
+
+app.use("/chatbot", chatbotRequestLogger);
 
 // =====================================================
 // CORS CONFIGURATION
@@ -36,6 +39,7 @@ const allowedOrigins = [
   "https://event-admin-one.vercel.app",
   "https://event-user-git-main-megalav2112-5232.vercel.app",
   "http://localhost:5173",
+  "http://127.0.0.1:5173",
   "http://localhost:5174"
 ];
 

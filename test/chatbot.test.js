@@ -3,6 +3,8 @@ const express = require("express");
 const jwt = require("jsonwebtoken");
 const test = require("node:test");
 const chatbotRouter = require("../src/router/ChatbotRouter");
+const chatbotRequestLogger = require("../src/middleware/chatbotRequestLogger");
+const app = require("../index");
 const {
   ChatbotServiceError,
   createChatbotService,
@@ -26,6 +28,19 @@ const futureTechnologyEvent = {
   image: "data:image/png;base64,private-image-data",
 };
 
+const culturalEvent = {
+  ...futureTechnologyEvent,
+  _id: "event-2",
+  name: "Cultural Gala",
+  category: "Cultural",
+  date: "2026-01-05",
+  time: "18:30",
+  venue: "Garden Stage",
+  location: "Chennai",
+  description: "An evening celebrating local art and music.",
+  status: "Upcoming",
+};
+
 function createEventModel(events) {
   return {
     find() {
@@ -37,6 +52,32 @@ function createEventModel(events) {
         },
       };
     },
+  };
+}
+
+function createDeterministicService(events, now = "2026-01-01T00:00:00.000Z") {
+  return createChatbotService({
+    eventModel: createEventModel(events),
+    apiKey: "",
+    now: () => new Date(now),
+    fetchImpl: async () => {
+      throw new Error("Deterministic responses must not call Gemini.");
+    },
+  });
+}
+
+function createProviderResponse(answer) {
+  return {
+    ok: true,
+    json: async () => ({
+      candidates: [
+        {
+          content: {
+            parts: [{ text: answer }],
+          },
+        },
+      ],
+    }),
   };
 }
 
@@ -54,9 +95,22 @@ test("validates chatbot messages, history, and time zones", () => {
     }),
     /history item/
   );
+  assert.match(
+    validateChatRequest({
+      message: "When is it?",
+      history: [
+        {
+          role: "assistant",
+          content: "Future Tech Summit is upcoming.",
+          eventIds: ["event-1", "event-2", "event-3"],
+        },
+      ],
+    }),
+    /event context/
+  );
 });
 
-test("searches Mongo events and returns matching details with a countdown", async () => {
+test("sends only the exact Mongo event to Gemini for a concise overview", async () => {
   let providerPayload;
   const service = createChatbotService({
     eventModel: createEventModel([
@@ -77,23 +131,12 @@ test("searches Mongo events and returns matching details with a countdown", asyn
         apiKey: options.headers["x-goog-api-key"],
         body: JSON.parse(options.body),
       };
-      return {
-        ok: true,
-        json: async () => ({
-          candidates: [
-            {
-              content: {
-                parts: [{ text: "The Future Tech Summit is upcoming." }],
-              },
-            },
-          ],
-        }),
-      };
+      return createProviderResponse("The Future Tech Summit is upcoming.");
     },
   });
 
   const result = await service.ask({
-    message: "Show me Technology events",
+    message: "Tell me about Future Tech Summit",
     history: [
       { role: "user", content: "Are there upcoming events?" },
       { role: "assistant", content: "I can look those up." },
@@ -102,10 +145,7 @@ test("searches Mongo events and returns matching details with a countdown", asyn
   });
 
   assert.equal(result.answer, "The Future Tech Summit is upcoming.");
-  assert.equal(result.events.length, 1);
-  assert.equal(result.events[0].name, "Future Tech Summit");
-  assert.equal(result.events[0].status, "Upcoming");
-  assert.equal(result.events[0].countdown, "In 2 days, 10 hours");
+  assert.deepEqual(result.events, []);
   assert.equal(
     providerPayload.url,
     "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent"
@@ -115,10 +155,13 @@ test("searches Mongo events and returns matching details with a countdown", asyn
     providerPayload.body.systemInstruction.parts[0].text,
     /Future Tech Summit/
   );
-  assert.deepEqual(providerPayload.body.contents.slice(0, 2), [
-    { role: "user", parts: [{ text: "Are there upcoming events?" }] },
-    { role: "model", parts: [{ text: "I can look those up." }] },
+  assert.deepEqual(providerPayload.body.contents, [
+    { role: "user", parts: [{ text: "Tell me about Future Tech Summit" }] },
   ]);
+  assert.doesNotMatch(
+    providerPayload.body.systemInstruction.parts[0].text,
+    /Community Football/
+  );
   assert.equal(providerPayload.body.generationConfig.maxOutputTokens, 700);
   assert.doesNotMatch(
     providerPayload.body.systemInstruction.parts[0].text,
@@ -198,14 +241,256 @@ test("filters natural-language today and tomorrow requests by visitor date", asy
   );
 });
 
+test("answers individual event facts and complete details deterministically", async () => {
+  const service = createDeterministicService([futureTechnologyEvent]);
+  const timeZone = "Asia/Kolkata";
+
+  const date = await service.ask({
+    message: "When is Future Tech Summit?",
+    timeZone,
+  });
+  const time = await service.ask({
+    message: "What time does Future Tech Summit start?",
+    timeZone,
+  });
+  const venue = await service.ask({
+    message: "Where is Future Tech Summit happening?",
+    timeZone,
+  });
+  const description = await service.ask({
+    message: "What is Future Tech Summit about?",
+    timeZone,
+  });
+  const tanglishVenue = await service.ask({
+    message: "Future Tech Summit enga?",
+    timeZone,
+  });
+  const countdown = await service.ask({
+    message: "How many days are left for Future Tech Summit?",
+    timeZone,
+  });
+  const details = await service.ask({
+    message: "Tell me the complete details of Future Tech Summit",
+    timeZone,
+  });
+
+  assert.equal(date.answer, "2026-01-03");
+  assert.equal(time.answer, "10:00");
+  assert.equal(venue.answer, "Violet Hall");
+  assert.equal(description.answer, "A conference about emerging technology.");
+  assert.equal(tanglishVenue.answer, "Violet Hall");
+  assert.equal(countdown.answer, "2 days left.");
+  assert.deepEqual(date.events, []);
+  assert.match(details.answer, /Event: Future Tech Summit/);
+  assert.match(details.answer, /Category: Technology/);
+  assert.match(details.answer, /Date: 2026-01-03/);
+  assert.match(details.answer, /Time: 10:00/);
+  assert.match(details.answer, /Venue: Violet Hall/);
+  assert.match(details.answer, /Description: A conference/);
+  assert.match(details.answer, /Status: Upcoming/);
+  assert.match(details.answer, /Countdown: In 2 days/);
+  assert.deepEqual(details.events, []);
+});
+
+test("uses recent event context for follow-ups without mixing a newly named event", async () => {
+  const service = createDeterministicService([
+    futureTechnologyEvent,
+    culturalEvent,
+  ]);
+  const followUp = await service.ask({
+    message: "When is it?",
+    history: [
+      { role: "user", content: "Tell me about Future Tech Summit" },
+      {
+        role: "assistant",
+        content: "It is an upcoming technology summit.",
+        eventIds: ["event-1"],
+      },
+    ],
+  });
+  const locationFollowUp = await service.ask({
+    message: "Where is that event?",
+    history: [
+      { role: "user", content: "Tell me about Future Tech Summit" },
+      {
+        role: "assistant",
+        content: "It is an upcoming technology summit.",
+        eventIds: ["event-1"],
+      },
+    ],
+  });
+  const switchedEvent = await service.ask({
+    message: "What time does Cultural Gala start?",
+    history: [{ role: "user", content: "Tell me about Future Tech Summit" }],
+  });
+
+  assert.equal(followUp.answer, "2026-01-03");
+  assert.equal(locationFollowUp.answer, "Violet Hall");
+  assert.equal(switchedEvent.answer, "18:30");
+});
+
+test("clarifies ambiguous event names and reports an explicit missing event", async () => {
+  const service = createDeterministicService([
+    {
+      ...futureTechnologyEvent,
+      _id: "event-a",
+      name: "Tech Fest 2026",
+    },
+    {
+      ...culturalEvent,
+      _id: "event-b",
+      name: "Tech Fest Community",
+    },
+  ]);
+
+  const ambiguous = await service.ask({ message: "When is Tech Fest?" });
+  const missing = await service.ask({ message: "When is Atlantis Gala?" });
+
+  assert.match(ambiguous.answer, /Which one do you mean/);
+  assert.match(ambiguous.answer, /Tech Fest 2026/);
+  assert.match(ambiguous.answer, /Tech Fest Community/);
+  assert.match(missing.answer, /couldn't find that event/i);
+});
+
+test("returns only filtered event lists for upcoming, category, and date searches", async () => {
+  const service = createDeterministicService([
+    { ...futureTechnologyEvent, name: "Tech Future" },
+    {
+      ...futureTechnologyEvent,
+      _id: "event-3",
+      name: "Tech Community",
+      date: "2026-01-05",
+      venue: "Summit Hall",
+      location: "Summit Hall",
+    },
+    {
+      ...culturalEvent,
+      _id: "event-4",
+      name: "Sports Expo",
+      category: "Sports",
+      date: "2026-01-04",
+      status: "Ongoing",
+    },
+    {
+      ...futureTechnologyEvent,
+      _id: "event-5",
+      name: "Old Tech",
+      date: "2025-12-30",
+      status: "Completed",
+    },
+  ]);
+
+  const upcoming = await service.ask({ message: "Show all upcoming events" });
+  const technology = await service.ask({
+    message: "Are there any technology events?",
+  });
+  const available = await service.ask({
+    message: "What events are available?",
+  });
+  const keyword = await service.ask({
+    message: "Show events in Violet Hall",
+  });
+  const thisWeek = await service.ask({
+    message: "What events are happening this week?",
+    timeZone: "UTC",
+  });
+  const ongoing = await service.ask({
+    message: "Show ongoing events",
+  });
+  const recommendations = await service.ask({
+    message: "Recommend an event for me",
+  });
+
+  assert.deepEqual(
+    upcoming.events.map((event) => event.name),
+    ["Tech Future", "Tech Community"]
+  );
+  assert.deepEqual(
+    technology.events.map((event) => event.name),
+    ["Tech Future", "Tech Community"]
+  );
+  assert.deepEqual(
+    available.events.map((event) => event.name),
+    ["Tech Future", "Sports Expo", "Tech Community"]
+  );
+  assert.deepEqual(
+    keyword.events.map((event) => event.name),
+    ["Tech Future"]
+  );
+  assert.deepEqual(
+    thisWeek.events.map((event) => event.name),
+    ["Tech Future", "Sports Expo"]
+  );
+  assert.deepEqual(
+    ongoing.events.map((event) => event.name),
+    ["Sports Expo"]
+  );
+  assert.deepEqual(
+    recommendations.events.map((event) => event.name),
+    ["Tech Future", "Tech Community"]
+  );
+});
+
+test("answers verified Eventora help and contact questions without Gemini", async () => {
+  const service = createDeterministicService([]);
+
+  const organize = await service.ask({
+    message: "How do I organize an event?",
+  });
+  const email = await service.ask({
+    message: "What is Eventora's email address?",
+  });
+  const phone = await service.ask({
+    message: "What is Eventora's contact number?",
+  });
+  const contact = await service.ask({
+    message: "How do I send a message to the team?",
+  });
+  const booking = await service.ask({
+    message: "How can I book an event?",
+  });
+  const bookingStatus = await service.ask({
+    message: "How do I check my booking status?",
+  });
+  const myBookings = await service.ask({
+    message: "Where can I find my tickets?",
+  });
+  const cancellation = await service.ask({
+    message: "How can I cancel a booking?",
+  });
+  const profile = await service.ask({
+    message: "How do I update my profile?",
+  });
+  const logout = await service.ask({
+    message: "How do I log out?",
+  });
+  const general = await service.ask({
+    message: "What is the capital of France?",
+  });
+
+  assert.match(organize.answer, /Organizing an event with Eventora is simple/);
+  assert.match(organize.answer, /estimated budget is optional/i);
+  assert.match(email.answer, /support@eventmanagement\.com/);
+  assert.match(phone.answer, /\+91 98765 43210/);
+  assert.match(contact.answer, /\/contact/);
+  assert.match(contact.answer, /subject, and message/);
+  assert.match(booking.answer, /up to 4 tickets/);
+  assert.match(bookingStatus.answer, /\/mybookings/);
+  assert.match(myBookings.answer, /\/mybookings/);
+  assert.match(cancellation.answer, /does not provide a cancellation/i);
+  assert.match(profile.answer, /\/profile/);
+  assert.match(logout.answer, /Sign Out/);
+  assert.match(general.answer, /help with Eventora events/i);
+});
+
 test("returns a configuration error when the backend key is missing", async () => {
   const service = createChatbotService({
-    eventModel: createEventModel([]),
+    eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "",
   });
 
   await assert.rejects(
-    service.ask({ message: "hello" }),
+    service.ask({ message: "Tell me about Future Tech Summit" }),
     (error) =>
       error instanceof ChatbotServiceError &&
       error.statusCode === 503 &&
@@ -220,7 +505,7 @@ test("reads Gemini configuration at request time", async () => {
   delete process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_MODEL;
   const service = createChatbotService({
-    eventModel: createEventModel([]),
+    eventModel: createEventModel([futureTechnologyEvent]),
     fetchImpl: async (url, options) => {
       requests.push({
         url,
@@ -244,10 +529,10 @@ test("reads Gemini configuration at request time", async () => {
 
   try {
     process.env.GEMINI_API_KEY = "local-test-key";
-    await service.ask({ message: "Show technology events" });
+    await service.ask({ message: "Tell me about Future Tech Summit" });
     process.env.GEMINI_API_KEY = "production-test-key";
     process.env.GEMINI_MODEL = "configured-test-model";
-    await service.ask({ message: "Show technology events" });
+    await service.ask({ message: "Tell me about Future Tech Summit" });
 
     assert.equal(
       requests[0].url,
@@ -275,7 +560,7 @@ test("reads Gemini configuration at request time", async () => {
 
 test("does not return raw provider error details to the client", async () => {
   const service = createChatbotService({
-    eventModel: createEventModel([]),
+    eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
     fetchImpl: async () => ({
       ok: false,
@@ -290,7 +575,7 @@ test("does not return raw provider error details to the client", async () => {
   });
 
   await assert.rejects(
-    service.ask({ message: "hello" }),
+    service.ask({ message: "Tell me about Future Tech Summit" }),
     (error) =>
       error instanceof ChatbotServiceError &&
       error.statusCode === 503 &&
@@ -309,7 +594,7 @@ test("maps invalid Gemini keys and exhausted quota to safe service errors", asyn
     [429, "Resource exhausted", "GEMINI_QUOTA_EXCEEDED"],
   ]) {
     const service = createChatbotService({
-      eventModel: createEventModel([]),
+      eventModel: createEventModel([futureTechnologyEvent]),
       apiKey: "test-key",
       fetchImpl: async () => ({
         ok: false,
@@ -321,7 +606,7 @@ test("maps invalid Gemini keys and exhausted quota to safe service errors", asyn
     });
 
     await assert.rejects(
-      service.ask({ message: "hello" }),
+      service.ask({ message: "Tell me about Future Tech Summit" }),
       (error) =>
         error instanceof ChatbotServiceError &&
         error.statusCode === 503 &&
@@ -333,7 +618,7 @@ test("maps invalid Gemini keys and exhausted quota to safe service errors", asyn
 
 test("reports provider outages as service unavailable without exposing response text", async () => {
   const service = createChatbotService({
-    eventModel: createEventModel([]),
+    eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
     fetchImpl: async () => ({
       ok: false,
@@ -348,7 +633,7 @@ test("reports provider outages as service unavailable without exposing response 
   });
 
   await assert.rejects(
-    service.ask({ message: "Show technology events" }),
+    service.ask({ message: "Tell me about Future Tech Summit" }),
     (error) =>
       error instanceof ChatbotServiceError &&
       error.statusCode === 503 &&
@@ -360,7 +645,7 @@ test("reports provider outages as service unavailable without exposing response 
 
 test("maps provider connection failures to a safe gateway error", async () => {
   const service = createChatbotService({
-    eventModel: createEventModel([]),
+    eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
     fetchImpl: async () => {
       throw new Error("private connection details");
@@ -368,7 +653,7 @@ test("maps provider connection failures to a safe gateway error", async () => {
   });
 
   await assert.rejects(
-    service.ask({ message: "Show technology events" }),
+    service.ask({ message: "Tell me about Future Tech Summit" }),
     (error) =>
       error instanceof ChatbotServiceError &&
       error.statusCode === 502 &&
@@ -379,7 +664,7 @@ test("maps provider connection failures to a safe gateway error", async () => {
 
 test("maps Gemini request timeouts to a gateway timeout", async () => {
   const service = createChatbotService({
-    eventModel: createEventModel([]),
+    eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
     fetchImpl: async () => {
       const error = new Error("request timed out");
@@ -389,7 +674,7 @@ test("maps Gemini request timeouts to a gateway timeout", async () => {
   });
 
   await assert.rejects(
-    service.ask({ message: "hello" }),
+    service.ask({ message: "Tell me about Future Tech Summit" }),
     (error) =>
       error instanceof ChatbotServiceError &&
       error.statusCode === 504 &&
@@ -466,9 +751,50 @@ test("rejects invalid controller input before calling the service", async () => 
   assert.equal(serviceCalled, false);
 });
 
+test("returns a safe server error when Mongo event lookup fails", async () => {
+  const service = createChatbotService({
+    eventModel: {
+      find() {
+        throw new Error("private Mongo connection details");
+      },
+    },
+    apiKey: "test-key",
+  });
+  const controller = createChatbotController(service);
+  const response = {
+    statusCode: 0,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+  const previousError = console.error;
+  console.error = () => {};
+
+  try {
+    await controller.ask({ body: { message: "Show upcoming events" } }, response);
+  } finally {
+    console.error = previousError;
+  }
+
+  assert.equal(response.statusCode, 500);
+  assert.equal(response.body.success, false);
+  assert.equal(
+    response.body.message,
+    "Could not load event information. Please try again."
+  );
+  assert.doesNotMatch(JSON.stringify(response.body), /private Mongo/);
+});
+
 test("mounts POST /chatbot/ask and requires User Side authentication", async (t) => {
   const app = express();
   app.use(express.json());
+  app.use("/chatbot", chatbotRequestLogger);
   app.use("/chatbot", chatbotRouter);
 
   const server = app.listen(0);
@@ -517,5 +843,93 @@ test("mounts POST /chatbot/ask and requires User Side authentication", async (t)
     } else {
       process.env.JWT_SECRET = previousSecret;
     }
+  }
+});
+
+test("logs chatbot method, path, status, and safe response text", async (t) => {
+  const app = express();
+  const logs = [];
+  const previousInfo = console.info;
+  console.info = (message, details) => logs.push({ message, details });
+  app.use(express.json());
+  app.use("/chatbot", chatbotRequestLogger);
+  app.use("/chatbot", chatbotRouter);
+  app.use((req, res) =>
+    res.status(404).json({
+      success: false,
+      message: "Route not found",
+      path: req.originalUrl,
+    })
+  );
+
+  const server = app.listen(0);
+  t.after(
+    () =>
+      new Promise((resolve, reject) => {
+        console.info = previousInfo;
+        server.close((error) => (error ? reject(error) : resolve()));
+      })
+  );
+  await new Promise((resolve) => server.once("listening", resolve));
+
+  const response = await fetch(
+    `http://127.0.0.1:${server.address().port}/chatbot/not-found?token=not-for-logs`
+  );
+  assert.equal(response.status, 404);
+  await response.json();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.ok(
+    logs.some(
+      ({ details }) =>
+        details.method === "GET" &&
+        details.endpoint === "/chatbot/not-found" &&
+        details.status === 404 &&
+        details.responseMessage === "Route not found"
+    )
+  );
+  assert.doesNotMatch(JSON.stringify(logs), /not-for-logs/);
+});
+
+test("CORS allows the deployed frontend and local Vite origin for chatbot POST", async (t) => {
+  const server = app.listen(0);
+  t.after(
+    () =>
+      new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      })
+  );
+  await new Promise((resolve) => server.once("listening", resolve));
+
+  for (const origin of [
+    "https://event-user-one.vercel.app",
+    "http://127.0.0.1:5173",
+  ]) {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/chatbot/ask`,
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: origin,
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "authorization,content-type",
+        },
+      }
+    );
+
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    assert.match(
+      response.headers.get("access-control-allow-methods"),
+      /\bPOST\b/
+    );
+    assert.match(
+      response.headers.get("access-control-allow-headers"),
+      /Authorization/i
+    );
+    assert.match(
+      response.headers.get("access-control-allow-headers"),
+      /Content-Type/i
+    );
   }
 });
