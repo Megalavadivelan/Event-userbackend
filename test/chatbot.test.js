@@ -71,8 +71,12 @@ test("searches Mongo events and returns matching details with a countdown", asyn
     apiKey: "test-key",
     model: "test-model",
     now: () => new Date("2026-01-01T00:00:00.000Z"),
-    fetchImpl: async (_url, options) => {
-      providerPayload = JSON.parse(options.body);
+    fetchImpl: async (url, options) => {
+      providerPayload = {
+        url,
+        authorization: options.headers.Authorization,
+        ...JSON.parse(options.body),
+      };
       return {
         ok: true,
         json: async () => ({
@@ -92,7 +96,13 @@ test("searches Mongo events and returns matching details with a countdown", asyn
   assert.equal(result.events[0].name, "Future Tech Summit");
   assert.equal(result.events[0].status, "Upcoming");
   assert.equal(result.events[0].countdown, "In 2 days, 10 hours");
+  assert.equal(
+    providerPayload.url,
+    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+  );
+  assert.equal(providerPayload.authorization, "Bearer test-key");
   assert.equal(providerPayload.model, "test-model");
+  assert.equal(providerPayload.max_tokens, 700);
   assert.match(providerPayload.messages[0].content, /Future Tech Summit/);
   assert.doesNotMatch(providerPayload.messages[0].content, /private@example\.com/);
   assert.doesNotMatch(providerPayload.messages[0].content, /private-image-data/);
@@ -177,18 +187,20 @@ test("returns a configuration error when the backend key is missing", async () =
   );
 });
 
-test("reads API configuration at request time and supports the existing local key name", async () => {
-  const previousOpenAiKey = process.env.OPENAI_API_KEY;
-  const previousLegacyKey = process.env.OPEN_API_KEY;
-  const previousModel = process.env.OPENAI_MODEL;
+test("reads Gemini configuration at request time", async () => {
+  const previousGeminiKey = process.env.GEMINI_API_KEY;
+  const previousModel = process.env.GEMINI_MODEL;
   const requests = [];
-  delete process.env.OPENAI_API_KEY;
-  delete process.env.OPENAI_MODEL;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_MODEL;
   const service = createChatbotService({
     eventModel: createEventModel([]),
-    fetchImpl: async (_url, options) => {
-      requests.push(JSON.parse(options.body));
-      assert.match(options.headers.Authorization, /^Bearer /);
+    fetchImpl: async (url, options) => {
+      requests.push({
+        url,
+        authorization: options.headers.Authorization,
+        ...JSON.parse(options.body),
+      });
       return {
         ok: true,
         json: async () => ({
@@ -199,29 +211,60 @@ test("reads API configuration at request time and supports the existing local ke
   });
 
   try {
-    process.env.OPEN_API_KEY = "local-test-key";
+    process.env.GEMINI_API_KEY = "local-test-key";
     await service.ask({ message: "Show technology events" });
-    process.env.OPENAI_API_KEY = "canonical-test-key";
-    process.env.OPENAI_MODEL = "configured-test-model";
+    process.env.GEMINI_API_KEY = "production-test-key";
+    process.env.GEMINI_MODEL = "configured-test-model";
     await service.ask({ message: "Show technology events" });
 
-    assert.equal(requests[0].model, "gpt-6-luna");
+    assert.equal(requests[0].model, "gemini-4-hydrogen");
+    assert.equal(
+      requests[0].url,
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    );
+    assert.equal(requests[0].authorization, "Bearer local-test-key");
     assert.equal(requests[1].model, "configured-test-model");
+    assert.equal(requests[1].authorization, "Bearer production-test-key");
   } finally {
+    if (previousGeminiKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = previousGeminiKey;
+    }
+    if (previousModel === undefined) {
+      delete process.env.GEMINI_MODEL;
+    } else {
+      process.env.GEMINI_MODEL = previousModel;
+    }
+  }
+});
+
+test("does not use an OpenAI key for the Gemini provider", async () => {
+  const previousGeminiKey = process.env.GEMINI_API_KEY;
+  const previousOpenAiKey = process.env.OPENAI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  process.env.OPENAI_API_KEY = "openai-key-must-not-be-used";
+  const service = createChatbotService({
+    eventModel: createEventModel([]),
+  });
+
+  try {
+    await assert.rejects(
+      service.ask({ message: "Show technology events" }),
+      (error) =>
+        error instanceof ChatbotServiceError &&
+        error.code === "MISSING_API_KEY"
+    );
+  } finally {
+    if (previousGeminiKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = previousGeminiKey;
+    }
     if (previousOpenAiKey === undefined) {
       delete process.env.OPENAI_API_KEY;
     } else {
       process.env.OPENAI_API_KEY = previousOpenAiKey;
-    }
-    if (previousLegacyKey === undefined) {
-      delete process.env.OPEN_API_KEY;
-    } else {
-      process.env.OPEN_API_KEY = previousLegacyKey;
-    }
-    if (previousModel === undefined) {
-      delete process.env.OPENAI_MODEL;
-    } else {
-      process.env.OPENAI_MODEL = previousModel;
     }
   }
 });

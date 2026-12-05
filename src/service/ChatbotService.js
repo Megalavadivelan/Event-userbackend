@@ -469,19 +469,18 @@ function createChatbotService({
     async ask({ message, history = [], timeZone = "UTC" }) {
       const configuredApiKey =
         apiKey === undefined
-          ? process.env.OPENAI_API_KEY?.trim() ||
-            process.env.OPEN_API_KEY
+          ? process.env.GEMINI_API_KEY
           : apiKey;
       const configuredModel =
         model === undefined
-          ? process.env.OPENAI_MODEL || "gpt-6-luna"
+          ? process.env.GEMINI_MODEL || "gemini-4-hydrogen"
           : model;
       const normalizedApiKey =
         typeof configuredApiKey === "string" ? configuredApiKey.trim() : "";
       const normalizedModel =
         typeof configuredModel === "string" && configuredModel.trim()
           ? configuredModel.trim()
-          : "gpt-6-luna";
+          : "gemini-4-hydrogen";
 
       if (!normalizedApiKey) {
         throw new ChatbotServiceError("AI service is not configured.", {
@@ -533,7 +532,7 @@ function createChatbotService({
 
       try {
         providerResponse = await fetchImpl(
-          "https://api.openai.com/v1/chat/completions",
+          "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
           {
             method: "POST",
             headers: {
@@ -547,7 +546,7 @@ function createChatbotService({
                 ...history,
                 { role: "user", content: message },
               ],
-              max_completion_tokens: 700,
+              max_tokens: 700,
             }),
             signal: AbortSignal.timeout(20000),
           }
