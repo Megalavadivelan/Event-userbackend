@@ -74,13 +74,19 @@ test("searches Mongo events and returns matching details with a countdown", asyn
     fetchImpl: async (url, options) => {
       providerPayload = {
         url,
-        authorization: options.headers.Authorization,
-        ...JSON.parse(options.body),
+        apiKey: options.headers["x-goog-api-key"],
+        body: JSON.parse(options.body),
       };
       return {
         ok: true,
         json: async () => ({
-          choices: [{ message: { content: "The Future Tech Summit is upcoming." } }],
+          candidates: [
+            {
+              content: {
+                parts: [{ text: "The Future Tech Summit is upcoming." }],
+              },
+            },
+          ],
         }),
       };
     },
@@ -88,6 +94,10 @@ test("searches Mongo events and returns matching details with a countdown", asyn
 
   const result = await service.ask({
     message: "Show me Technology events",
+    history: [
+      { role: "user", content: "Are there upcoming events?" },
+      { role: "assistant", content: "I can look those up." },
+    ],
     timeZone: "UTC",
   });
 
@@ -98,14 +108,26 @@ test("searches Mongo events and returns matching details with a countdown", asyn
   assert.equal(result.events[0].countdown, "In 2 days, 10 hours");
   assert.equal(
     providerPayload.url,
-    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent"
   );
-  assert.equal(providerPayload.authorization, "Bearer test-key");
-  assert.equal(providerPayload.model, "test-model");
-  assert.equal(providerPayload.max_tokens, 700);
-  assert.match(providerPayload.messages[0].content, /Future Tech Summit/);
-  assert.doesNotMatch(providerPayload.messages[0].content, /private@example\.com/);
-  assert.doesNotMatch(providerPayload.messages[0].content, /private-image-data/);
+  assert.equal(providerPayload.apiKey, "test-key");
+  assert.match(
+    providerPayload.body.systemInstruction.parts[0].text,
+    /Future Tech Summit/
+  );
+  assert.deepEqual(providerPayload.body.contents.slice(0, 2), [
+    { role: "user", parts: [{ text: "Are there upcoming events?" }] },
+    { role: "model", parts: [{ text: "I can look those up." }] },
+  ]);
+  assert.equal(providerPayload.body.generationConfig.maxOutputTokens, 700);
+  assert.doesNotMatch(
+    providerPayload.body.systemInstruction.parts[0].text,
+    /private@example\.com/
+  );
+  assert.doesNotMatch(
+    providerPayload.body.systemInstruction.parts[0].text,
+    /private-image-data/
+  );
 });
 
 test("marks an elapsed upcoming event as completed", async () => {
@@ -122,7 +144,9 @@ test("marks an elapsed upcoming event as completed", async () => {
     fetchImpl: async () => ({
       ok: true,
       json: async () => ({
-        choices: [{ message: { content: "This event has completed." } }],
+        candidates: [
+          { content: { parts: [{ text: "This event has completed." }] } },
+        ],
       }),
     }),
   });
@@ -156,7 +180,9 @@ test("filters natural-language today and tomorrow requests by visitor date", asy
     fetchImpl: async () => ({
       ok: true,
       json: async () => ({
-        choices: [{ message: { content: "There is an event tomorrow." } }],
+        candidates: [
+          { content: { parts: [{ text: "There is an event tomorrow." }] } },
+        ],
       }),
     }),
   });
@@ -198,13 +224,19 @@ test("reads Gemini configuration at request time", async () => {
     fetchImpl: async (url, options) => {
       requests.push({
         url,
-        authorization: options.headers.Authorization,
-        ...JSON.parse(options.body),
+        apiKey: options.headers["x-goog-api-key"],
+        body: JSON.parse(options.body),
       });
       return {
         ok: true,
         json: async () => ({
-          choices: [{ message: { content: "No matching events were found." } }],
+          candidates: [
+            {
+              content: {
+                parts: [{ text: "No matching events were found." }],
+              },
+            },
+          ],
         }),
       };
     },
@@ -217,14 +249,16 @@ test("reads Gemini configuration at request time", async () => {
     process.env.GEMINI_MODEL = "configured-test-model";
     await service.ask({ message: "Show technology events" });
 
-    assert.equal(requests[0].model, "gemini-4-hydrogen");
     assert.equal(
       requests[0].url,
-      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     );
-    assert.equal(requests[0].authorization, "Bearer local-test-key");
-    assert.equal(requests[1].model, "configured-test-model");
-    assert.equal(requests[1].authorization, "Bearer production-test-key");
+    assert.equal(requests[0].apiKey, "local-test-key");
+    assert.equal(
+      requests[1].url,
+      "https://generativelanguage.googleapis.com/v1beta/models/configured-test-model:generateContent"
+    );
+    assert.equal(requests[1].apiKey, "production-test-key");
   } finally {
     if (previousGeminiKey === undefined) {
       delete process.env.GEMINI_API_KEY;
@@ -239,36 +273,6 @@ test("reads Gemini configuration at request time", async () => {
   }
 });
 
-test("does not use an OpenAI key for the Gemini provider", async () => {
-  const previousGeminiKey = process.env.GEMINI_API_KEY;
-  const previousOpenAiKey = process.env.OPENAI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
-  process.env.OPENAI_API_KEY = "openai-key-must-not-be-used";
-  const service = createChatbotService({
-    eventModel: createEventModel([]),
-  });
-
-  try {
-    await assert.rejects(
-      service.ask({ message: "Show technology events" }),
-      (error) =>
-        error instanceof ChatbotServiceError &&
-        error.code === "MISSING_API_KEY"
-    );
-  } finally {
-    if (previousGeminiKey === undefined) {
-      delete process.env.GEMINI_API_KEY;
-    } else {
-      process.env.GEMINI_API_KEY = previousGeminiKey;
-    }
-    if (previousOpenAiKey === undefined) {
-      delete process.env.OPENAI_API_KEY;
-    } else {
-      process.env.OPENAI_API_KEY = previousOpenAiKey;
-    }
-  }
-});
-
 test("does not return raw provider error details to the client", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([]),
@@ -278,7 +282,7 @@ test("does not return raw provider error details to the client", async () => {
       status: 401,
       json: async () => ({
         error: {
-          code: "invalid_api_key",
+          status: "UNAUTHENTICATED",
           message: "sensitive provider detail",
         },
       }),
@@ -289,10 +293,42 @@ test("does not return raw provider error details to the client", async () => {
     service.ask({ message: "hello" }),
     (error) =>
       error instanceof ChatbotServiceError &&
-      error.statusCode === 502 &&
-      error.code === "invalid_api_key" &&
+      error.statusCode === 503 &&
+      error.code === "GEMINI_ACCESS_DENIED" &&
       !error.message.includes("sensitive provider detail")
   );
+});
+
+test("maps invalid Gemini keys and exhausted quota to safe service errors", async () => {
+  for (const [status, message, expectedCode] of [
+    [
+      400,
+      "API key not valid. Please pass a valid API key.",
+      "GEMINI_INVALID_API_KEY",
+    ],
+    [429, "Resource exhausted", "GEMINI_QUOTA_EXCEEDED"],
+  ]) {
+    const service = createChatbotService({
+      eventModel: createEventModel([]),
+      apiKey: "test-key",
+      fetchImpl: async () => ({
+        ok: false,
+        status,
+        json: async () => ({
+          error: { code: status, status: expectedCode, message },
+        }),
+      }),
+    });
+
+    await assert.rejects(
+      service.ask({ message: "hello" }),
+      (error) =>
+        error instanceof ChatbotServiceError &&
+        error.statusCode === 503 &&
+        error.code === expectedCode &&
+        !error.message.includes(message)
+    );
+  }
 });
 
 test("reports provider outages as service unavailable without exposing response text", async () => {
@@ -304,7 +340,7 @@ test("reports provider outages as service unavailable without exposing response 
       status: 503,
       json: async () => ({
         error: {
-          code: "provider_unavailable",
+          status: "UNAVAILABLE",
           message: "private provider diagnostics",
         },
       }),
@@ -317,7 +353,7 @@ test("reports provider outages as service unavailable without exposing response 
       error instanceof ChatbotServiceError &&
       error.statusCode === 503 &&
       error.providerStatus === 503 &&
-      error.code === "provider_unavailable" &&
+      error.code === "GEMINI_UNAVAILABLE" &&
       !error.message.includes("private provider diagnostics")
   );
 });
@@ -336,8 +372,28 @@ test("maps provider connection failures to a safe gateway error", async () => {
     (error) =>
       error instanceof ChatbotServiceError &&
       error.statusCode === 502 &&
-      error.code === "PROVIDER_UNREACHABLE" &&
+      error.code === "GEMINI_UNREACHABLE" &&
       !error.message.includes("private connection details")
+  );
+});
+
+test("maps Gemini request timeouts to a gateway timeout", async () => {
+  const service = createChatbotService({
+    eventModel: createEventModel([]),
+    apiKey: "test-key",
+    fetchImpl: async () => {
+      const error = new Error("request timed out");
+      error.name = "TimeoutError";
+      throw error;
+    },
+  });
+
+  await assert.rejects(
+    service.ask({ message: "hello" }),
+    (error) =>
+      error instanceof ChatbotServiceError &&
+      error.statusCode === 504 &&
+      error.code === "GEMINI_TIMEOUT"
   );
 });
 

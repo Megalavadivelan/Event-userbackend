@@ -3,6 +3,7 @@ const {
   loginUserdata,
   getUsersData,getIndividualUserData,
 } = require("../service/LoginServices");
+const { reportLoginEvent } = require("../service/LoginEventService");
 
 // =====================================================
 // POST LOGIN
@@ -10,7 +11,16 @@ const {
 
 const loginuser = async (req, res) => {
   try {
-    const result = await loginUserdata(req.body);
+    const body = req.body || {};
+    const result = await loginUserdata(body);
+
+    await reportLoginEvent({
+      request: req,
+      userId: result.user?.id || null,
+      userEmail: result.user?.email || body.email,
+      status: result.success ? "success" : "failure",
+      loginMethod: "password",
+    });
 
     if (result.success) {
       return res.status(200).json(result);
@@ -19,6 +29,14 @@ const loginuser = async (req, res) => {
     return res.status(400).json(result);
 
   } catch (error) {
+    await reportLoginEvent({
+      request: req,
+      userId: null,
+      userEmail: req.body?.email,
+      status: "failure",
+      loginMethod: "password",
+    });
+
     return res.status(500).json({
       success: false,
       message: error.message,

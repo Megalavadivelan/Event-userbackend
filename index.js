@@ -25,6 +25,7 @@ const CommentRouter = require("./src/router/CommentRouter");
 const ChatbotRouter = require("./src/router/ChatbotRouter");
 
 const app = express();
+app.set("trust proxy", 1);
 
 // =====================================================
 // CORS CONFIGURATION
