@@ -4,8 +4,10 @@
 
 The authenticated `POST /chatbot/ask` endpoint reads the existing User Side
 Event collection. Event names, categories, dates, statuses, and countdowns are
-matched and filtered deterministically; individual facts and verified Eventora
-help answers are returned without asking Gemini to infer database values.
+matched and filtered deterministically. Event-name lookups are case-insensitive
+and preserve the database's original casing in answers; individual facts and
+verified Eventora help answers are returned without asking Gemini to infer
+database values.
 Event-name matching rejects weak single-word overlaps, tolerates a one-character
 typo, and asks for clarification when top matches are ambiguous. Date, weekday,
 today/tomorrow, countdown, comparison, and earliest-event answers are calculated

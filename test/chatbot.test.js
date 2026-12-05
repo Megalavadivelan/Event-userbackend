@@ -492,6 +492,52 @@ test("clarifies ambiguous event names and reports an explicit missing event", as
   assert.match(missing.answer, /couldn't find that event/i);
 });
 
+test("matches event names case-insensitively and preserves database casing", async () => {
+  const cases = [
+    { databaseName: "Tech Fest", queryName: "tech fest" },
+    { databaseName: "tech fest", queryName: "TECH FEST" },
+    { databaseName: "TECH FEST", queryName: "Tech Fest" },
+    { databaseName: "Tech Fest", queryName: "TECH fest" },
+    { databaseName: "Tech Fest", queryName: "tEcH fEsT" },
+    { databaseName: "Annual Day", queryName: "annual day" },
+    { databaseName: "AI Workshop", queryName: "ai workshop" },
+  ];
+
+  for (const [index, { databaseName, queryName }] of cases.entries()) {
+    const service = createDeterministicService([
+      {
+        ...futureTechnologyEvent,
+        _id: `case-event-${index}`,
+        name: databaseName,
+      },
+    ]);
+    const result = await service.ask({
+      message: `Tell me the complete details of ${queryName}`,
+    });
+
+    assert.match(result.answer, new RegExp(`Event: ${databaseName}`));
+    assert.match(result.answer, /Date: 2026-01-03/);
+  }
+});
+
+test("supports partial event-name matches while clarifying similar titles", async () => {
+  const service = createDeterministicService([
+    { ...futureTechnologyEvent, name: "Tech Fest" },
+  ]);
+  const partial = await service.ask({
+    message: "Tell me the complete details of fest",
+  });
+  const ambiguous = await createDeterministicService([
+    { ...futureTechnologyEvent, _id: "fest-1", name: "Tech Fest 2026" },
+    { ...culturalEvent, _id: "fest-2", name: "Tech Fest Community" },
+  ]).ask({
+    message: "When is Tech Fest?",
+  });
+
+  assert.match(partial.answer, /Event: Tech Fest/);
+  assert.match(ambiguous.answer, /Which one do you mean/);
+});
+
 test("returns only filtered event lists for upcoming, category, and date searches", async () => {
   const service = createDeterministicService([
     { ...futureTechnologyEvent, name: "Tech Future" },

@@ -177,6 +177,11 @@ function normalizeText(value) {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
+
+function normalizeEventName(value) {
+  return normalizeText(String(value || "").trim().toLowerCase());
+}
+
 function getTokens(value) {
   return normalizeText(value)
     .split(/\s+/)
@@ -316,8 +321,8 @@ function getRequestedDateRange(message, now, timeZone) {
 }
 
 function scoreEventName(event, message) {
-  const normalizedName = normalizeText(event.name);
-  const normalizedMessage = normalizeText(message);
+  const normalizedName = normalizeEventName(event.name);
+  const normalizedMessage = normalizeEventName(message);
 
   if (!normalizedName) {
     return 0;
@@ -497,7 +502,7 @@ function selectEventList(events, message, now, timeZone) {
 
     const searchableTokens = new Set(
       getTokens(
-        `${event.name} ${event.category} ${event.venue} ${event.location} ${event.description}`
+        `${normalizeEventName(event.name)} ${event.category} ${event.venue} ${event.location} ${event.description}`
       ).map((token) => CATEGORY_ALIASES.get(token) || token)
     );
     if (contentTokens.length) {
