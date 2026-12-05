@@ -20,6 +20,7 @@ const KNOWN_CATEGORIES = [
 ];
 
 const TAMIL_CATEGORY_ALIASES = new Map([
+  ["தொழில்நுட்ப", "technology"],
   ["தொழில்நுட்பம்", "technology"],
   ["விளையாட்டு", "sports"],
   ["கலாச்சாரம்", "cultural"],
@@ -95,14 +96,85 @@ const STOP_WORDS = new Set([
   "month",
   "today",
   "tomorrow",
+  "does",
+  "will",
+  "happen",
+  "happens",
+  "happening",
+  "take",
+  "place",
+  "begin",
+  "begins",
+  "start",
+  "starts",
+  "starting",
+  "soon",
+  "much",
+  "remaining",
+  "left",
+  "soonest",
+  "first",
+  "earliest",
+  "early",
+  "earlier",
+  "compare",
+  "comparison",
+  "versus",
+  "vs",
+  "difference",
+  "purpose",
+  "activities",
+  "activity",
+  "special",
+  "suitable",
+  "students",
+  "student",
+  "participate",
+  "participation",
+  "attending",
+  "attend",
+  "before",
+  "explain",
+  "everything",
+  "complete",
+  "full",
+  "details",
+  "information",
+  "another",
+  "other",
+  "long",
+  "one",
+  "its",
+  "that",
+  "it",
+  "நிகழ்ச்சி",
+  "நிகழ்ச்சிகள்",
+  "காட்டு",
+  "எல்லா",
+  "என்ன",
 ]);
+
+const CLOSING_GREETINGS = [
+  "Have a wonderful day!",
+  "Happy exploring with Eventora!",
+  "Thank you for choosing Eventora!",
+  "Enjoy your event!",
+  "We're happy to help. Have a great day!",
+];
+const TAMIL_CLOSING_GREETINGS = [
+  "இனிய நாளாக அமையட்டும்!",
+  "Eventora-வுடன் மகிழ்ச்சியாக நிகழ்ச்சிகளைத் தேடுங்கள்!",
+  "Eventora-வைத் தேர்ந்தெடுத்ததற்கு நன்றி!",
+  "நிகழ்ச்சியை மகிழ்ச்சியாக அனுபவியுங்கள்!",
+];
 
 function normalizeText(value) {
   return String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .normalize("NFD")
+    .replace(/([a-z])[\u0300-\u036f]+/g, "$1")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
 function getTokens(value) {
@@ -111,8 +183,17 @@ function getTokens(value) {
     .filter((token) => token && !STOP_WORDS.has(token));
 }
 
+function normalizeQueryToken(token) {
+  const alias = CATEGORY_ALIASES.get(token) || token;
+  const tamilAlias = [...TAMIL_CATEGORY_ALIASES].find(
+    ([value]) => normalizeText(value) === alias
+  );
+  return tamilAlias ? tamilAlias[1] : TAMIL_CATEGORY_ALIASES.get(alias) || alias;
+}
+
 function getCategoryTerms(message, events) {
   const normalizedMessage = normalizeText(message);
+  const queryTokens = getTokens(message).map(normalizeQueryToken);
   const categories = new Set(KNOWN_CATEGORIES);
 
   for (const event of events) {
@@ -123,13 +204,25 @@ function getCategoryTerms(message, events) {
 
   const requested = new Set();
   for (const category of categories) {
-    if (category && normalizedMessage.includes(category)) {
-      requested.add(category);
+    const normalizedCategory = normalizeCategory(category);
+    if (
+      normalizedCategory &&
+      (normalizedMessage.includes(normalizedCategory) ||
+        queryTokens.some(
+          (token) =>
+            normalizeCategory(token) === normalizedCategory ||
+            areOneTypoApart(token, normalizedCategory)
+        ))
+    ) {
+      requested.add(normalizedCategory);
     }
   }
 
   for (const [alias, category] of CATEGORY_ALIASES) {
-    if (new RegExp(`(^|\\s)${alias}(\\s|$)`, "i").test(normalizedMessage)) {
+    if (
+      new RegExp(`(^|\\s)${alias}(\\s|$)`, "i").test(normalizedMessage) ||
+      queryTokens.some((token) => areOneTypoApart(token, alias))
+    ) {
       requested.add(category);
     }
   }
@@ -145,7 +238,8 @@ function getCategoryTerms(message, events) {
 
 function normalizeCategory(value) {
   const category = normalizeText(value);
-  return CATEGORY_ALIASES.get(category) || category;
+  const alias = CATEGORY_ALIASES.get(category) || category;
+  return TAMIL_CATEGORY_ALIASES.get(alias) || alias;
 }
 
 function getRequestedStatus(message) {
@@ -232,24 +326,77 @@ function scoreEventName(event, message) {
     return 1000;
   }
 
-  const nameTokens = normalizedName
-    .split(/\s+/)
-    .filter((token) => !STOP_WORDS.has(token))
-    .map((token) => CATEGORY_ALIASES.get(token) || token);
-  const queryTokens = new Set(
-    getTokens(message).map((token) => CATEGORY_ALIASES.get(token) || token)
+  const nameTokens = getTokens(normalizedName).map(
+    (token) => CATEGORY_ALIASES.get(token) || token
   );
-  const matchingTokens = nameTokens.filter((token) => queryTokens.has(token));
+  const queryTokens = getTokens(message).map(
+    (token) => CATEGORY_ALIASES.get(token) || token
+  );
+  const matchingTokens = nameTokens.filter((nameToken) =>
+    queryTokens.some(
+      (queryToken) =>
+        queryToken === nameToken || areOneTypoApart(queryToken, nameToken)
+    )
+  );
   if (!matchingTokens.length) {
     return 0;
   }
 
   const nameCoverage = matchingTokens.length / nameTokens.length;
-  const queryCoverage = matchingTokens.length / Math.max(queryTokens.size, 1);
+  if (nameCoverage < 0.5) {
+    return 0;
+  }
+  const queryCoverage = matchingTokens.length / Math.max(queryTokens.length, 1);
   const score = nameCoverage * 80 + queryCoverage * 20;
-  return queryTokens.size === 1 && matchingTokens.length === 1
-    ? Math.max(score, 55)
-    : score;
+  return score;
+}
+
+function areOneTypoApart(left, right) {
+  const leftIsTamil = /[\u0B80-\u0BFF]/.test(left);
+  const rightIsTamil = /[\u0B80-\u0BFF]/.test(right);
+  if (
+    leftIsTamil !== rightIsTamil ||
+    left.length < 5 ||
+    right.length < 5 ||
+    Math.abs(left.length - right.length) > 1
+  ) {
+    return false;
+  }
+
+  let leftIndex = 0;
+  let rightIndex = 0;
+  let edits = 0;
+
+  while (leftIndex < left.length && rightIndex < right.length) {
+    if (left[leftIndex] === right[rightIndex]) {
+      leftIndex += 1;
+      rightIndex += 1;
+      continue;
+    }
+
+    edits += 1;
+    if (edits > 1) {
+      return false;
+    }
+    if (
+      leftIndex + 1 < left.length &&
+      rightIndex + 1 < right.length &&
+      left[leftIndex] === right[rightIndex + 1] &&
+      left[leftIndex + 1] === right[rightIndex]
+    ) {
+      leftIndex += 2;
+      rightIndex += 2;
+    } else if (left.length > right.length) {
+      leftIndex += 1;
+    } else if (right.length > left.length) {
+      rightIndex += 1;
+    } else {
+      leftIndex += 1;
+      rightIndex += 1;
+    }
+  }
+
+  return edits + (left.length - leftIndex) + (right.length - rightIndex) <= 1;
 }
 
 function rankEventNameMatches(events, message) {
@@ -302,14 +449,16 @@ function selectEventList(events, message, now, timeZone) {
     return null;
   }
 
-  const queryTokens = getTokens(message).map(
-    (token) => CATEGORY_ALIASES.get(token) || token
-  );
+  const queryTokens = getTokens(message).map(normalizeQueryToken);
   const categoryTokens = new Set(
     [...categoryTerms].flatMap((category) => normalizeText(category).split(/\s+/))
   );
   const contentTokens = queryTokens.filter(
-    (token) => !categoryTokens.has(token)
+    (token) =>
+      !categoryTokens.has(token) &&
+      ![...categoryTerms].some((category) =>
+        areOneTypoApart(token, normalizeText(category))
+      )
   );
   const matched = events.filter((event) => {
     if (recommendation && event.status !== "Upcoming") {
@@ -375,6 +524,20 @@ function selectEventList(events, message, now, timeZone) {
 function getEventIntent(message) {
   const normalized = normalizeText(message);
   if (
+    /\bcompare\b|\bcomparison\b|\bversus\b|\bvs\b|\bdifference between\b/.test(
+      normalized
+    )
+  ) {
+    return "comparison";
+  }
+  if (
+    /\bwhich event\b.*\b(first|earliest|soonest)\b|\bwhich one\b.*\b(first|earliest|soonest)\b|\bwhich happens first\b/.test(
+      normalized
+    )
+  ) {
+    return "earliest";
+  }
+  if (
     /\b(full|complete|all)\s+(details|information)\b|\btell me everything\b/.test(
       normalized
     ) ||
@@ -383,7 +546,24 @@ function getEventIntent(message) {
     return "details";
   }
   if (
-    /\bhow many days\b|\bdays left\b|\bdays until\b|\bhow long\b|\bcountdown\b|\b(evlo|ethana|eththanai) naal\b|\bnaal.*irukku\b|நாள்.*மீதம்/.test(
+    /\btomorrow\b|நாளை/.test(normalized)
+  ) {
+    return "tomorrow";
+  }
+  if (
+    /\btoday\b|இன்று/.test(normalized)
+  ) {
+    return "today";
+  }
+  if (
+    /\bwhich day\b|\bwhat day of the week\b|\bday of the week\b|\bweekday\b|\bentha kilamai\b|எந்த கிழமை|எந்த நாள்/.test(
+      normalized
+    )
+  ) {
+    return "weekday";
+  }
+  if (
+    /\bhow many days\b|\bdays left\b|\bdays until\b|\bhow long\b|\bhow soon\b|\bhow much time\b|\btime left\b|\bcountdown\b|\b(evlo|ethana|eththanai) naal\b|\bnaal.*irukku\b|நாள்.*மீதம்/.test(
       normalized
     )
   ) {
@@ -413,24 +593,52 @@ function getEventIntent(message) {
   if (/\bcategory\b|\btype of event\b|\bvagai\b|வகை/.test(normalized)) {
     return "category";
   }
-  if (/\bstatus\b|\bongoing\b|\bcompleted\b|\bupcoming\b|நிலை/.test(normalized)) {
+  if (  /\bstatus\b|\bongoing\b|\bcompleted\b|\bupcoming\b|\bended\b|\bover\b|நிலை/.test(normalized)) {
     return "status";
   }
   if (
-    /\bdescription\b|\bwhat.*about\b|\babout this event\b|\bpathi sollu\b|விவரிக்க|விவரம்|விளக்கம்|எதைப் பற்றி/.test(
+    /\bdescription\b|\bwhat.*about\b|\babout this event\b|\bpathi sollu\b|\bexplain\b|விவரிக்க|விவரம்|விளக்கம்|எதைப் பற்றி/.test(
       normalized
     )
   ) {
     return "description";
   }
   if (
-    /\btell me about\b|\bwhat is\b|\bdetails of\b|\bmore about\b|பற்றி சொல்ல/.test(
+    /\bactivities?\b|\bsuitable\b|\bparticipate\b|\bparticipants?\b|\bstudents?\b|\bspecial\b|\bpurpose\b|\bwhat should i know\b|\bbefore attending\b|\bfacilities\b/.test(
+      normalized
+    )
+  ) {
+    return "interpretation";
+  }
+  if (
+    /\btell me about\b|\bwhat is\b|\bdetails of\b|\bmore about\b|\btell me more\b|\bmore details\b|\bwhat about\b|பற்றி சொல்ல/.test(
       normalized
     )
   ) {
     return "summary";
   }
   return null;
+}
+
+function appendClosingGreeting(answer, { history = [], message = "" } = {}) {
+  const tamil = /[\u0B80-\u0BFF]/.test(message);
+  const closings = tamil ? TAMIL_CLOSING_GREETINGS : CLOSING_GREETINGS;
+  const cleanAnswer = String(answer || "")
+    .replace(
+      /(?:\s*(?:Have a wonderful day!|Happy exploring with Eventora!|Thank you for choosing Eventora!|Enjoy your event!|We're happy to help\. Have a great day!|இனிய நாளாக அமையட்டும்!|Eventora-வுடன் மகிழ்ச்சியாக நிகழ்ச்சிகளைத் தேடுங்கள்!|Eventora-வைத் தேர்ந்தெடுத்ததற்கு நன்றி!|நிகழ்ச்சியை மகிழ்ச்சியாக அனுபவியுங்கள்!))+\s*$/iu,
+      ""
+    )
+    .trim();
+  const previousAnswer = [...history]
+    .reverse()
+    .find((item) => item.role === "assistant")?.content;
+  const previousClosing = closings.find((closing) =>
+    String(previousAnswer || "").trim().endsWith(closing)
+  );
+  const previousIndex = previousClosing ? closings.indexOf(previousClosing) : -1;
+  const closing = closings[(previousIndex + 1) % closings.length];
+
+  return `${cleanAnswer}\n\n${closing}`;
 }
 
 function getFaqResponse(message) {
@@ -620,15 +828,57 @@ function resolveChatbotResponse({
   now,
   timeZone,
 }) {
+  const response = resolveChatbotResponseContent({
+    message,
+    history,
+    events,
+    now,
+    timeZone,
+  });
+  if (response.useModel) {
+    return response;
+  }
+  return {
+    ...response,
+    answer: appendClosingGreeting(response.answer, { history, message }),
+  };
+}
+
+function resolveChatbotResponseContent({
+  message,
+  history = [],
+  events,
+  now,
+  timeZone,
+}) {
+  const intent = getEventIntent(message);
+  const explicitMatches = rankEventNameMatches(events, message);
   const faqAnswer = getFaqResponse(message);
-  if (faqAnswer) {
+  const eventFactIntents = new Set([
+    "date",
+    "weekday",
+    "tomorrow",
+    "today",
+    "time",
+    "location",
+    "category",
+    "status",
+    "description",
+    "details",
+    "countdown",
+    "interpretation",
+    "summary",
+  ]);
+  if (
+    faqAnswer &&
+    !(explicitMatches.length && eventFactIntents.has(intent))
+  ) {
     return { answer: faqAnswer, events: [] };
   }
 
   const tamil = /[\u0B80-\u0BFF]/.test(message);
   const categoryTerms = getCategoryTerms(message, events);
   const requestedDateRange = getRequestedDateRange(message, now, timeZone);
-  const explicitMatches = rankEventNameMatches(events, message);
   const listEvents = selectEventList(events, message, now, timeZone);
   const explicitNameRequest =
     explicitMatches.length > 0 &&
@@ -657,10 +907,16 @@ function resolveChatbotResponse({
     };
   }
 
-  const intent = getEventIntent(message);
   let matches = explicitMatches;
+  const nameQueryTokens = getTokens(message)
+    .map((token) => CATEGORY_ALIASES.get(token) || token)
+    .filter(
+      (token) =>
+        !KNOWN_CATEGORIES.includes(token) && !TAMIL_CATEGORY_ALIASES.has(token)
+    );
+  const hasNamedEventQuery = nameQueryTokens.length > 0;
   if (!matches.length && intent) {
-    for (const item of [...history].reverse()) {
+    for (const item of (hasNamedEventQuery ? [] : [...history]).reverse()) {
       if (item.role === "assistant" && item.eventIds?.length) {
         matches = events
           .filter((event) => item.eventIds.includes(event._id))
@@ -679,9 +935,80 @@ function resolveChatbotResponse({
     }
   }
 
+  if (intent === "comparison" || intent === "earliest") {
+    const comparedEvents = matches.slice(0, 2).map(({ event }) => event);
+    if (comparedEvents.length >= 2) {
+      if (intent === "earliest" && comparedEvents.some((event) => !event.startsAt)) {
+        return {
+          answer: tamil
+            ? "ஒரு நிகழ்ச்சியின் தேதி கிடைக்காததால் எது முதலில் நடைபெறும் என்பதை உறுதிப்படுத்த முடியவில்லை."
+            : "I can’t determine which event happens first because a date is missing for one of them.",
+          events: comparedEvents,
+        };
+      }
+      const sorted = comparedEvents.sort(
+        (left, right) =>
+          (left.startsAt ? new Date(left.startsAt).getTime() : Infinity) -
+          (right.startsAt ? new Date(right.startsAt).getTime() : Infinity)
+      );
+      if (intent === "earliest") {
+        return {
+          answer: tamil
+            ? `${sorted[0].name} முதலில் நடைபெறும் (${sorted[0].date}${sorted[0].time ? `, ${sorted[0].time}` : ""}).`
+            : `${sorted[0].name} happens first (${sorted[0].date}${sorted[0].time ? `, ${sorted[0].time}` : ""}).`,
+          events: [sorted[0]],
+        };
+      }
+
+      const describe = (event) =>
+        [
+          event.name,
+          event.category && `Category: ${event.category}`,
+          event.date && `Date: ${event.date}`,
+          event.time && `Time: ${event.time}`,
+          event.venue && `Venue: ${event.venue}`,
+          event.location && `Location: ${event.location}`,
+          event.status && `Status: ${event.status}`,
+        ]
+          .filter(Boolean)
+          .join(" — ");
+      return {
+        answer: sorted.map(describe).join("\n"),
+        events: sorted,
+      };
+    }
+    if (intent === "comparison") {
+      return {
+        answer: tamil
+          ? "ஒப்பிட வேண்டிய இரண்டு நிகழ்ச்சிகளின் பெயர்களையும் சொல்லுங்கள்."
+          : "Please tell me the names of the two events you’d like to compare.",
+        events: [],
+      };
+    }
+  }
+
   if (matches.length > 1 && matches[0].score - matches[1].score < 12) {
     return {
       answer: getClarification(matches, tamil),
+      events: [],
+    };
+  }
+
+  if (intent === "earliest" && !matches.length) {
+    const upcoming = selectEventList(events, "Show upcoming events", now, timeZone);
+    if (upcoming.length) {
+      const first = upcoming[0];
+      return {
+        answer: tamil
+          ? `${first.name} முதலில் நடைபெறும் (${first.date}${first.time ? `, ${first.time}` : ""}).`
+          : `${first.name} is the next upcoming event (${first.date}${first.time ? `, ${first.time}` : ""}).`,
+        events: [first],
+      };
+    }
+    return {
+      answer: tamil
+        ? "தற்போது வரவிருக்கும் நிகழ்ச்சிகள் இல்லை."
+        : "There are no upcoming events at the moment.",
       events: [],
     };
   }
@@ -694,6 +1021,50 @@ function resolveChatbotResponse({
     if (eventIntent === "date") {
       return {
         answer: event.date || (tamil ? "இந்த நிகழ்ச்சியின் தேதி குறிப்பிடப்படவில்லை." : "The event date is not listed."),
+        events: [],
+      };
+    }
+    if (eventIntent === "weekday") {
+      const parsed = event.startsAt ? new Date(event.startsAt) : null;
+      const weekday = parsed
+        ? new Intl.DateTimeFormat(tamil ? "ta-IN" : "en-US", {
+            timeZone,
+            weekday: "long",
+          }).format(parsed)
+        : "";
+      return {
+        answer: weekday
+          ? `${weekday}, ${event.date}`
+          : tamil
+            ? "இந்த நிகழ்ச்சியின் தேதி குறிப்பிடப்படவில்லை."
+            : "The event date is not listed.",
+        events: [],
+      };
+    }
+    if (eventIntent === "tomorrow" || eventIntent === "today") {
+      const target = event.startsAt
+        ? getLocalDate(new Date(event.startsAt).getTime(), timeZone)
+        : "";
+      const today = getLocalDate(now.getTime(), timeZone);
+      const targetDate =
+        eventIntent === "tomorrow" ? shiftDate(today, 1) : today;
+      const isTargetDate = Boolean(target && target === targetDate);
+      return {
+        answer: tamil
+          ? isTargetDate
+            ? eventIntent === "tomorrow"
+              ? "ஆம், இந்த நிகழ்ச்சி நாளை நடைபெறும்."
+              : "ஆம், இந்த நிகழ்ச்சி இன்று நடைபெறும்."
+            : eventIntent === "tomorrow"
+              ? "இல்லை, இந்த நிகழ்ச்சி நாளை நடைபெறவில்லை."
+              : "இல்லை, இந்த நிகழ்ச்சி இன்று நடைபெறவில்லை."
+          : isTargetDate
+            ? eventIntent === "tomorrow"
+              ? "Yes, this event is tomorrow."
+              : "Yes, this event is today."
+            : eventIntent === "tomorrow"
+              ? "No, this event is not tomorrow."
+              : "No, this event is not today.",
         events: [],
       };
     }
@@ -737,9 +1108,23 @@ function resolveChatbotResponse({
         events: [],
       };
     }
-    if (eventIntent === "countdown") {
+    if (eventIntent === "interpretation") {
       return {
-        answer: formatCountdownDays(event, now, timeZone),
+        useModel: true,
+        event,
+        events: [],
+      };
+    }
+    if (eventIntent === "countdown") {
+      const asksForDays =
+        /\bhow many days\b|\bdays left\b|\bdays until\b|\b(evlo|ethana|eththanai) naal\b|\bnaal.*irukku\b|நாள்.*மீதம்/.test(
+          normalized
+        );
+      return {
+        answer:
+          asksForDays || !event.startsAt || event.status !== "Upcoming"
+            ? formatCountdownDays(event, now, timeZone)
+            : event.countdown || formatCountdownDays(event, now, timeZone),
         events: [],
       };
     }
@@ -813,6 +1198,7 @@ function resolveChatbotResponse({
 }
 
 module.exports = {
+  appendClosingGreeting,
   getRequestedDateRange,
   rankEventNameMatches,
   resolveChatbotResponse,

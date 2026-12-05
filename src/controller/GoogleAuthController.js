@@ -3,14 +3,38 @@ const { OAuth2Client } = require("google-auth-library");
 const SignupModel = require("../model/SignupModel");
 const LoginHistoryModel = require("../model/LoginHistoryModel");
 const jwt = require("jsonwebtoken");
+const { reportLoginEvent } = require("../service/AdminSecurityEventService");
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 const googleLogin = async (req, res) => {
+  let eventReported = false;
+  let eventUserId = null;
+  let eventUserEmail = null;
+  const reportEventOnce = async (loginStatus) => {
+    if (eventReported) {
+      return;
+    }
+    eventReported = true;
+
+    try {
+      await reportLoginEvent({
+        request: req,
+        userId: eventUserId,
+        userEmail: eventUserEmail,
+        loginStatus,
+        loginMethod: "google",
+      });
+    } catch {
+      console.error("Google login event reporting failed");
+    }
+  };
+
   try {
     const { credential } = req.body;
 
     if (!credential) {
+      await reportEventOnce("failure");
       return res.status(400).json({
         success: false,
         message: "Google credential is required",
@@ -18,6 +42,7 @@ const googleLogin = async (req, res) => {
     }
 
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.JWT_SECRET) {
+      await reportEventOnce("failure");
       return res.status(500).json({
         success: false,
         message: "Google authentication configuration is missing",
@@ -33,6 +58,7 @@ const googleLogin = async (req, res) => {
     const payload = ticket.getPayload();
 
     if (!payload || !payload.email || !payload.email_verified) {
+      await reportEventOnce("failure");
       return res.status(401).json({
         success: false,
         message: "Google account verification failed",
@@ -41,11 +67,16 @@ const googleLogin = async (req, res) => {
 
     const { sub: googleId, name, email, picture } = payload;
     const normalizedEmail = email.toLowerCase();
+    eventUserEmail = normalizedEmail;
 
     // Find existing account
     let user = await SignupModel.findOne({
       email: normalizedEmail,
     });
+
+    if (user) {
+      eventUserId = user._id;
+    }
 
     // Create account if it does not exist
     if (!user) {
@@ -57,8 +88,10 @@ const googleLogin = async (req, res) => {
         role: "user",
         profileImage: picture || "",
       });
+      eventUserId = user._id;
     } else if (user.googleId !== googleId) {
       if (user.googleId) {
+        await reportEventOnce("failure");
         return res.status(409).json({
           success: false,
           message: "This email is linked to another Google account",
@@ -98,6 +131,8 @@ const googleLogin = async (req, res) => {
       status: "Active",
     });
 
+    await reportEventOnce("success");
+
     return res.status(200).json({
       success: true,
       message: "Google Login Successful",
@@ -111,7 +146,8 @@ const googleLogin = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Google Login Error:", error);
+    await reportEventOnce("failure");
+    console.error("Google login failed");
 
     return res.status(401).json({
       success: false,

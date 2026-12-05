@@ -1,5 +1,6 @@
 const EventModel = require("../model/EventModel");
 const {
+  appendClosingGreeting,
   resolveChatbotResponse,
   selectEventList,
 } = require("./ChatbotKnowledge");
@@ -278,9 +279,10 @@ function createChatbotService({
 
       const systemMessage = [
         "You are Eventora's event assistant for the User Side website.",
-        "Give a concise overview of only the one verified event supplied below.",
-        "Do not introduce other events, repeat conversation history, or add facts not present in the record.",
-        "Use the language of the user's message when possible.",
+        "Answer the user's exact question calmly, clearly, and in the language they used when possible.",
+        "Use only facts in the verified event record below. Never infer eligibility, activities, facilities, price, or other details that are not recorded.",
+        "If the record does not contain requested information, say that it is not listed. Do not invent details or mention unrelated events.",
+        "Keep the answer concise unless the user asks for complete details. Do not add a greeting or repeat conversation history; the backend adds one closing greeting.",
         `Current time: ${currentTime.toISOString()}. User time zone: ${timeZone}.`,
         `Verified event record: ${JSON.stringify(resolved.event)}`,
       ].join("\n");
@@ -377,7 +379,7 @@ function createChatbotService({
       }
 
       return {
-        answer: answer.trim(),
+        answer: appendClosingGreeting(answer.trim(), { history, message }),
         events: resolved.events,
       };
     },

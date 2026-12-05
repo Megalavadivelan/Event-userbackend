@@ -144,7 +144,8 @@ test("sends only the exact Mongo event to Gemini for a concise overview", async 
     timeZone: "UTC",
   });
 
-  assert.equal(result.answer, "The Future Tech Summit is upcoming.");
+  assert.match(result.answer, /^The Future Tech Summit is upcoming\./);
+  assert.match(result.answer, /Have a wonderful day!$/);
   assert.deepEqual(result.events, []);
   assert.equal(
     providerPayload.url,
@@ -171,6 +172,35 @@ test("sends only the exact Mongo event to Gemini for a concise overview", async 
     providerPayload.body.systemInstruction.parts[0].text,
     /private-image-data/
   );
+});
+
+test("uses Gemini to explain verified event descriptions without inventing attendance rules", async () => {
+  let prompt;
+  const service = createChatbotService({
+    eventModel: createEventModel([
+      futureTechnologyEvent,
+      { ...culturalEvent, _id: "event-other", name: "Unrelated Gala" },
+    ]),
+    apiKey: "test-key",
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
+    fetchImpl: async (url, options) => {
+      prompt = JSON.parse(options.body).systemInstruction.parts[0].text;
+      return createProviderResponse(
+        "The event record does not list student eligibility."
+      );
+    },
+  });
+
+  const result = await service.ask({
+    message: "Is Future Tech Summit suitable for students?",
+  });
+
+  assert.match(prompt, /Never infer eligibility/);
+  assert.match(prompt, /Future Tech Summit/);
+  assert.doesNotMatch(prompt, /Unrelated Gala/);
+  assert.match(result.answer, /^The event record does not list student eligibility\./);
+  assert.match(result.answer, /Have a wonderful day!$/);
+  assert.deepEqual(result.events, []);
 });
 
 test("marks an elapsed upcoming event as completed", async () => {
@@ -265,6 +295,14 @@ test("answers individual event facts and complete details deterministically", as
     message: "Future Tech Summit enga?",
     timeZone,
   });
+  const tamilDate = await service.ask({
+    message: "Future Tech Summit எப்போது?",
+    timeZone,
+  });
+  const tanglishDate = await service.ask({
+    message: "Future Tech Summit eppo?",
+    timeZone,
+  });
   const countdown = await service.ask({
     message: "How many days are left for Future Tech Summit?",
     timeZone,
@@ -274,12 +312,14 @@ test("answers individual event facts and complete details deterministically", as
     timeZone,
   });
 
-  assert.equal(date.answer, "2026-01-03");
-  assert.equal(time.answer, "10:00");
-  assert.equal(venue.answer, "Violet Hall");
-  assert.equal(description.answer, "A conference about emerging technology.");
-  assert.equal(tanglishVenue.answer, "Violet Hall");
-  assert.equal(countdown.answer, "2 days left.");
+  assert.match(date.answer, /^2026-01-03\n\n/);
+  assert.match(time.answer, /^10:00\n\n/);
+  assert.match(venue.answer, /^Violet Hall\n\n/);
+  assert.match(description.answer, /^A conference about emerging technology\.\n\n/);
+  assert.match(tanglishVenue.answer, /^Violet Hall\n\n/);
+  assert.match(tamilDate.answer, /^2026-01-03\n\nஇனிய நாளாக அமையட்டும்!$/);
+  assert.match(tanglishDate.answer, /^2026-01-03\n\n/);
+  assert.match(countdown.answer, /^2 days left\.\n\n/);
   assert.deepEqual(date.events, []);
   assert.match(details.answer, /Event: Future Tech Summit/);
   assert.match(details.answer, /Category: Technology/);
@@ -290,6 +330,33 @@ test("answers individual event facts and complete details deterministically", as
   assert.match(details.answer, /Status: Upcoming/);
   assert.match(details.answer, /Countdown: In 2 days/);
   assert.deepEqual(details.events, []);
+});
+
+test("reports missing event fields instead of guessing", async () => {
+  const service = createDeterministicService([
+    { ...futureTechnologyEvent, time: "" },
+  ]);
+  const result = await service.ask({
+    message: "What time does Future Tech Summit begin?",
+  });
+
+  assert.match(result.answer, /^The event time is not listed\./);
+  assert.match(result.answer, /Have a wonderful day!$/);
+});
+
+test("event facts take priority when event names overlap with help keywords", async () => {
+  const service = createDeterministicService([
+    { ...futureTechnologyEvent, name: "Booking Summit" },
+  ]);
+  const eventDate = await service.ask({
+    message: "When is Booking Summit?",
+  });
+  const bookingHelp = await service.ask({
+    message: "How do I book a ticket?",
+  });
+
+  assert.match(eventDate.answer, /^2026-01-03\n\n/);
+  assert.match(bookingHelp.answer, /Choose an event from the Events page/);
 });
 
 test("uses recent event context for follow-ups without mixing a newly named event", async () => {
@@ -324,9 +391,82 @@ test("uses recent event context for follow-ups without mixing a newly named even
     history: [{ role: "user", content: "Tell me about Future Tech Summit" }],
   });
 
-  assert.equal(followUp.answer, "2026-01-03");
-  assert.equal(locationFollowUp.answer, "Violet Hall");
-  assert.equal(switchedEvent.answer, "18:30");
+  assert.match(followUp.answer, /^2026-01-03\n\n/);
+  assert.match(locationFollowUp.answer, /^Violet Hall\n\n/);
+  assert.match(switchedEvent.answer, /^18:30\n\n/);
+});
+
+test("understands paraphrased facts, spelling mistakes, and event comparisons", async () => {
+  const service = createDeterministicService([
+    futureTechnologyEvent,
+    culturalEvent,
+  ]);
+  const weekday = await service.ask({
+    message: "On which day will Future Tech Summit happen?",
+    timeZone: "UTC",
+  });
+  const tomorrow = await service.ask({
+    message: "Is Future Tech Summit happening tomorrow?",
+    timeZone: "UTC",
+  });
+  const countdown = await service.ask({
+    message: "How much time is left for Future Tech Summit?",
+    timeZone: "UTC",
+  });
+  const typo = await service.ask({
+    message: "Where is Culturla Gala?",
+  });
+  const comparison = await service.ask({
+    message: "Compare Future Tech Summit and Cultural Gala",
+  });
+  const first = await service.ask({
+    message: "Which event happens first, Future Tech Summit or Cultural Gala?",
+  });
+
+  assert.match(weekday.answer, /^Saturday, 2026-01-03\n\n/);
+  assert.match(tomorrow.answer, /^No, this event is not tomorrow\.\n\n/);
+  assert.match(countdown.answer, /^In 2 days, 10 hours\n\n/);
+  assert.match(typo.answer, /^Chennai\n\n/);
+  assert.match(comparison.answer, /Future Tech Summit — Category: Technology/);
+  assert.match(comparison.answer, /Cultural Gala — Category: Cultural/);
+  assert.deepEqual(
+    comparison.events.map((event) => event.name),
+    ["Future Tech Summit", "Cultural Gala"]
+  );
+  assert.match(first.answer, /^Future Tech Summit happens first/);
+  assert.deepEqual(first.events.map((event) => event.name), [
+    "Future Tech Summit",
+  ]);
+});
+
+test("does not select an event from a weak single-word overlap", async () => {
+  const service = createDeterministicService([
+    {
+      ...futureTechnologyEvent,
+      name: "Technology Leadership Forum",
+    },
+  ]);
+  const result = await service.ask({
+    message: "When is the technology festival?",
+  });
+
+  assert.match(result.answer, /couldn't find that event/i);
+  assert.deepEqual(result.events, []);
+});
+
+test("avoids repeating its closing greeting on consecutive replies", async () => {
+  const service = createDeterministicService([futureTechnologyEvent]);
+  const first = await service.ask({
+    message: "When is Future Tech Summit?",
+  });
+  const second = await service.ask({
+    message: "What time does Future Tech Summit start?",
+    history: [{ role: "assistant", content: first.answer }],
+  });
+
+  const firstClosing = first.answer.split("\n\n").pop();
+  const secondClosing = second.answer.split("\n\n").pop();
+  assert.notEqual(firstClosing, secondClosing);
 });
 
 test("clarifies ambiguous event names and reports an explicit missing event", async () => {
@@ -384,6 +524,12 @@ test("returns only filtered event lists for upcoming, category, and date searche
   const technology = await service.ask({
     message: "Are there any technology events?",
   });
+  const typoTechnology = await service.ask({
+    message: "Show tecnology events",
+  });
+  const tamilTechnology = await service.ask({
+    message: "தொழில்நுட்ப நிகழ்ச்சிகள் காட்டு",
+  });
   const available = await service.ask({
     message: "What events are available?",
   });
@@ -409,6 +555,15 @@ test("returns only filtered event lists for upcoming, category, and date searche
     technology.events.map((event) => event.name),
     ["Tech Future", "Tech Community"]
   );
+  assert.deepEqual(
+    typoTechnology.events.map((event) => event.name),
+    ["Tech Future", "Tech Community"]
+  );
+  assert.deepEqual(
+    tamilTechnology.events.map((event) => event.name),
+    ["Tech Future", "Tech Community"]
+  );
+  assert.match(tamilTechnology.answer, /இனிய நாளாக அமையட்டும்!$/);
   assert.deepEqual(
     available.events.map((event) => event.name),
     ["Tech Future", "Sports Expo", "Tech Community"]

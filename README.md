@@ -6,8 +6,13 @@ The authenticated `POST /chatbot/ask` endpoint reads the existing User Side
 Event collection. Event names, categories, dates, statuses, and countdowns are
 matched and filtered deterministically; individual facts and verified Eventora
 help answers are returned without asking Gemini to infer database values.
-Gemini receives only the single matched event when a natural-language overview
-is needed. The response remains `{ success, answer, events }`.
+Event-name matching rejects weak single-word overlaps, tolerates a one-character
+typo, and asks for clarification when top matches are ambiguous. Date, weekday,
+today/tomorrow, countdown, comparison, and earliest-event answers are calculated
+from the selected MongoDB records. Gemini receives only the single matched
+event when a natural-language explanation is needed, with instructions not to
+invent details. Assistant answers end with one rotating, language-aware closing
+greeting. The response remains `{ success, answer, events }`.
 
 Configure `GEMINI_API_KEY` in the backend environment. `GEMINI_MODEL` is
 optional and defaults to `gemini-3.5-flash-lite`. For local development, put

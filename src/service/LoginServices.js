@@ -9,11 +9,40 @@ const jwt = require("jsonwebtoken");
 // POST LOGIN
 // =====================================================
 
-const loginUserdata = async (body) => {
+const loginUserdata = async (body, onLoginOutcome) => {
+  let eventReported = false;
+  let user = null;
+  let attemptedEmail = null;
+  const reportOutcome = async (loginStatus) => {
+    if (eventReported) {
+      return;
+    }
+    eventReported = true;
+
+    if (typeof onLoginOutcome !== "function") {
+      return;
+    }
+
+    try {
+      await onLoginOutcome({
+        loginStatus,
+        userId: user?._id || null,
+        userEmail: user?.email || attemptedEmail,
+      });
+    } catch {
+      console.error("Password login event callback failed");
+    }
+  };
+
   try {
     const { email, password } = body;
+    attemptedEmail =
+      typeof email === "string" && email.trim()
+        ? email.trim().toLowerCase()
+        : null;
 
     if (!email || !password) {
+      await reportOutcome("failure");
       return {
         success: false,
         message: "Email and Password are required",
@@ -24,11 +53,12 @@ const loginUserdata = async (body) => {
       throw new Error("JWT_SECRET is not configured");
     }
 
-    const user = await SignupModel.findOne({
+    user = await SignupModel.findOne({
       email: email.trim().toLowerCase(),
     });
 
     if (!user) {
+      await reportOutcome("failure");
       return {
         success: false,
         message: "User not found",
@@ -41,6 +71,7 @@ const loginUserdata = async (body) => {
     );
 
     if (!isMatch) {
+      await reportOutcome("failure");
       return {
         success: false,
         message: "Invalid password",
@@ -70,6 +101,8 @@ const loginUserdata = async (body) => {
       status: "Active",
     });
 
+    await reportOutcome("success");
+
     return {
       success: true,
       message: "Login Successful",
@@ -83,6 +116,7 @@ const loginUserdata = async (body) => {
     };
 
   } catch (error) {
+    await reportOutcome("failure");
     return {
       success: false,
       message: error.message,
