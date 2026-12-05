@@ -451,13 +451,6 @@ function selectRelevantEvents(events, message, now = new Date(), timeZone = "UTC
   return [];
 }
 
-function getProviderErrorDetails(body) {
-  return {
-    code: String(body?.error?.code || body?.error?.type || "PROVIDER_ERROR"),
-    status: Number.isInteger(body?.error?.status) ? body.error.status : null,
-  };
-}
-
 function createChatbotService({
   eventModel = EventModel,
   fetchImpl = globalThis.fetch,
@@ -468,20 +461,17 @@ function createChatbotService({
   return {
     async ask({ message, history = [], timeZone = "UTC" }) {
       const configuredApiKey =
-        apiKey === undefined
-          ? process.env.OPENAI_API_KEY?.trim() ||
-            process.env.OPEN_API_KEY
-          : apiKey;
+        apiKey === undefined ? process.env.GEMINI_API_KEY : apiKey;
       const configuredModel =
         model === undefined
-          ? process.env.OPENAI_MODEL || "gpt-6-luna"
+          ? process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"
           : model;
       const normalizedApiKey =
         typeof configuredApiKey === "string" ? configuredApiKey.trim() : "";
       const normalizedModel =
         typeof configuredModel === "string" && configuredModel.trim()
           ? configuredModel.trim()
-          : "gpt-6-luna";
+          : "gemini-3.5-flash-lite";
 
       if (!normalizedApiKey) {
         throw new ChatbotServiceError("AI service is not configured.", {
@@ -533,29 +523,39 @@ function createChatbotService({
 
       try {
         providerResponse = await fetchImpl(
-          "https://api.openai.com/v1/chat/completions",
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            normalizedModel
+          )}:generateContent`,
           {
             method: "POST",
             headers: {
-              Authorization: `Bearer ${normalizedApiKey}`,
+              "x-goog-api-key": normalizedApiKey,
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              model: normalizedModel,
-              messages: [
-                { role: "system", content: systemMessage },
-                ...history,
-                { role: "user", content: message },
+              systemInstruction: {
+                parts: [{ text: systemMessage }],
+              },
+              contents: [
+                ...history.map((item) => ({
+                  role: item.role === "assistant" ? "model" : "user",
+                  parts: [{ text: item.content }],
+                })),
+                { role: "user", parts: [{ text: message }] },
               ],
-              max_completion_tokens: 700,
+              generationConfig: {
+                maxOutputTokens: 700,
+              },
             }),
             signal: AbortSignal.timeout(20000),
           }
         );
       } catch (error) {
+        const timedOut =
+          error?.name === "TimeoutError" || error?.name === "AbortError";
         throw new ChatbotServiceError("AI provider could not be reached.", {
-          statusCode: error.name === "TimeoutError" ? 504 : 502,
-          code: error.name === "TimeoutError" ? "PROVIDER_TIMEOUT" : "PROVIDER_UNREACHABLE",
+          statusCode: timedOut ? 504 : 502,
+          code: timedOut ? "GEMINI_TIMEOUT" : "GEMINI_UNREACHABLE",
         });
       }
       let responseBody;
@@ -570,19 +570,46 @@ function createChatbotService({
       }
 
       if (!providerResponse.ok) {
-        const details = getProviderErrorDetails(responseBody);
+        const providerMessage =
+          typeof responseBody?.error?.message === "string"
+            ? responseBody.error.message
+            : "";
+        const invalidApiKey =
+          /api[\s_-]*key.*(invalid|not valid)|(invalid|not valid).*api[\s_-]*key/i.test(
+            providerMessage
+          );
+        let code = "GEMINI_REQUEST_FAILED";
+        let statusCode = 502;
+
+        if (invalidApiKey) {
+          code = "GEMINI_INVALID_API_KEY";
+          statusCode = 503;
+        } else if (
+          providerResponse.status === 401 ||
+          providerResponse.status === 403
+        ) {
+          code = "GEMINI_ACCESS_DENIED";
+          statusCode = 503;
+        } else if (providerResponse.status === 429) {
+          code = "GEMINI_QUOTA_EXCEEDED";
+          statusCode = 503;
+        } else if (providerResponse.status >= 500) {
+          code = "GEMINI_UNAVAILABLE";
+          statusCode = 503;
+        }
+
         throw new ChatbotServiceError("AI provider request failed.", {
-          statusCode:
-            providerResponse.status === 429 || providerResponse.status >= 500
-              ? 503
-              : 502,
-          code: details.code,
+          statusCode,
+          code,
           providerStatus: providerResponse.status,
           model: normalizedModel,
         });
       }
 
-      const answer = responseBody?.choices?.[0]?.message?.content;
+      const answer = responseBody?.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text)
+        .filter((text) => typeof text === "string")
+        .join("");
       if (typeof answer !== "string" || !answer.trim()) {
         throw new ChatbotServiceError("AI provider returned an empty response.", {
           statusCode: 502,
