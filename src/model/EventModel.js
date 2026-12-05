@@ -24,6 +24,16 @@ const eventSchema = new mongoose.Schema(
       required: true,
     },
 
+    category: {
+      type: String,
+      trim: true,
+    },
+
+    venue: {
+      type: String,
+      trim: true,
+    },
+
     location: {
       type: String,
       required: true,

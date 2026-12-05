@@ -1,0 +1,16 @@
+# Event User Backend
+
+## Eventora AI chatbot
+
+The authenticated `POST /chatbot/ask` endpoint reads event records through the
+existing User Side Event model and MongoDB connection. It returns an answer and
+matching public event details, including status and an upcoming-event countdown.
+
+Configure `OPENAI_API_KEY` in the backend environment. `OPENAI_MODEL` is
+optional and defaults to `gpt-6-luna`. Keep both values on the backend; never
+use a `VITE_` variable for provider credentials. The existing `MONGO_URI` and
+`JWT_SECRET` settings are also required by the User Side API.
+
+The User Side frontend defaults to `https://event-userbackend.vercel.app`.
+Set `VITE_USER_API_URL` to the User Side API base URL only when using a local or
+alternate backend deployment.

@@ -22,6 +22,7 @@ const ContactRouter = require("./src/router/ContactRouter");
 const OrganizereqRouter = require("./src/router/OrganizereqRouter");
 const BookTicketRouter = require("./src/router/BookTicketRouter");
 const CommentRouter = require("./src/router/CommentRouter");
+const ChatbotRouter = require("./src/router/ChatbotRouter");
 
 const app = express();
 
@@ -154,6 +155,7 @@ app.use("/contact", ContactRouter);
 app.use("/organizer-requests", OrganizereqRouter);
 app.use("/booking", BookTicketRouter);
 app.use("/comments", CommentRouter);
+app.use("/chatbot", ChatbotRouter);
 
 // =====================================================
 // HOME
