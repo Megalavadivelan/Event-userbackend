@@ -177,6 +177,55 @@ test("returns a configuration error when the backend key is missing", async () =
   );
 });
 
+test("reads API configuration at request time and supports the existing local key name", async () => {
+  const previousOpenAiKey = process.env.OPENAI_API_KEY;
+  const previousLegacyKey = process.env.OPEN_API_KEY;
+  const previousModel = process.env.OPENAI_MODEL;
+  const requests = [];
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_MODEL;
+  const service = createChatbotService({
+    eventModel: createEventModel([]),
+    fetchImpl: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      assert.match(options.headers.Authorization, /^Bearer /);
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: "No matching events were found." } }],
+        }),
+      };
+    },
+  });
+
+  try {
+    process.env.OPEN_API_KEY = "local-test-key";
+    await service.ask({ message: "Show technology events" });
+    process.env.OPENAI_API_KEY = "canonical-test-key";
+    process.env.OPENAI_MODEL = "configured-test-model";
+    await service.ask({ message: "Show technology events" });
+
+    assert.equal(requests[0].model, "gpt-6-luna");
+    assert.equal(requests[1].model, "configured-test-model");
+  } finally {
+    if (previousOpenAiKey === undefined) {
+      delete process.env.OPENAI_API_KEY;
+    } else {
+      process.env.OPENAI_API_KEY = previousOpenAiKey;
+    }
+    if (previousLegacyKey === undefined) {
+      delete process.env.OPEN_API_KEY;
+    } else {
+      process.env.OPEN_API_KEY = previousLegacyKey;
+    }
+    if (previousModel === undefined) {
+      delete process.env.OPENAI_MODEL;
+    } else {
+      process.env.OPENAI_MODEL = previousModel;
+    }
+  }
+});
+
 test("does not return raw provider error details to the client", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([]),
@@ -200,6 +249,52 @@ test("does not return raw provider error details to the client", async () => {
       error.statusCode === 502 &&
       error.code === "invalid_api_key" &&
       !error.message.includes("sensitive provider detail")
+  );
+});
+
+test("reports provider outages as service unavailable without exposing response text", async () => {
+  const service = createChatbotService({
+    eventModel: createEventModel([]),
+    apiKey: "test-key",
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        error: {
+          code: "provider_unavailable",
+          message: "private provider diagnostics",
+        },
+      }),
+    }),
+  });
+
+  await assert.rejects(
+    service.ask({ message: "Show technology events" }),
+    (error) =>
+      error instanceof ChatbotServiceError &&
+      error.statusCode === 503 &&
+      error.providerStatus === 503 &&
+      error.code === "provider_unavailable" &&
+      !error.message.includes("private provider diagnostics")
+  );
+});
+
+test("maps provider connection failures to a safe gateway error", async () => {
+  const service = createChatbotService({
+    eventModel: createEventModel([]),
+    apiKey: "test-key",
+    fetchImpl: async () => {
+      throw new Error("private connection details");
+    },
+  });
+
+  await assert.rejects(
+    service.ask({ message: "Show technology events" }),
+    (error) =>
+      error instanceof ChatbotServiceError &&
+      error.statusCode === 502 &&
+      error.code === "PROVIDER_UNREACHABLE" &&
+      !error.message.includes("private connection details")
   );
 });
 

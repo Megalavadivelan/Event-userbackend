@@ -461,13 +461,29 @@ function getProviderErrorDetails(body) {
 function createChatbotService({
   eventModel = EventModel,
   fetchImpl = globalThis.fetch,
-  apiKey = process.env.OPENAI_API_KEY,
-  model = process.env.OPENAI_MODEL || "gpt-6-luna",
+  apiKey,
+  model,
   now = () => new Date(),
 } = {}) {
   return {
     async ask({ message, history = [], timeZone = "UTC" }) {
-      if (!apiKey) {
+      const configuredApiKey =
+        apiKey === undefined
+          ? process.env.OPENAI_API_KEY?.trim() ||
+            process.env.OPEN_API_KEY
+          : apiKey;
+      const configuredModel =
+        model === undefined
+          ? process.env.OPENAI_MODEL || "gpt-6-luna"
+          : model;
+      const normalizedApiKey =
+        typeof configuredApiKey === "string" ? configuredApiKey.trim() : "";
+      const normalizedModel =
+        typeof configuredModel === "string" && configuredModel.trim()
+          ? configuredModel.trim()
+          : "gpt-6-luna";
+
+      if (!normalizedApiKey) {
         throw new ChatbotServiceError("AI service is not configured.", {
           statusCode: 503,
           code: "MISSING_API_KEY",
@@ -521,11 +537,11 @@ function createChatbotService({
           {
             method: "POST",
             headers: {
-              Authorization: `Bearer ${apiKey}`,
+              Authorization: `Bearer ${normalizedApiKey}`,
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              model,
+              model: normalizedModel,
               messages: [
                 { role: "system", content: systemMessage },
                 ...history,
@@ -556,10 +572,13 @@ function createChatbotService({
       if (!providerResponse.ok) {
         const details = getProviderErrorDetails(responseBody);
         throw new ChatbotServiceError("AI provider request failed.", {
-          statusCode: providerResponse.status === 429 ? 503 : 502,
+          statusCode:
+            providerResponse.status === 429 || providerResponse.status >= 500
+              ? 503
+              : 502,
           code: details.code,
           providerStatus: providerResponse.status,
-          model,
+          model: normalizedModel,
         });
       }
 

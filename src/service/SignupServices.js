@@ -7,7 +7,6 @@ const bcrypt = require("bcryptjs");
 
 const signupUserdata = async (body) => {
   try {
-    console.log(body,"data")
     // GET SIGNUP DATA
     const {
       name,
