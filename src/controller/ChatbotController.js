@@ -50,6 +50,18 @@ function validateChatRequest(body) {
     ) {
       return "Assistant event context must contain no more than two valid event IDs.";
     }
+
+    if (
+      item.bookingIds !== undefined &&
+      (item.role !== "assistant" ||
+        !Array.isArray(item.bookingIds) ||
+        item.bookingIds.length > 2 ||
+        item.bookingIds.some(
+          (bookingId) => typeof bookingId !== "string" || bookingId.length > 100
+        ))
+    ) {
+      return "Assistant booking context must contain no more than two valid booking IDs.";
+    }
   }
 
   if (
@@ -87,6 +99,7 @@ function createChatbotController(chatbotService = createChatbotService()) {
           message: req.body.message.trim(),
           history: req.body.history || [],
           timeZone: req.body.timeZone || "UTC",
+          userId: req.userId,
         });
 
         return res.status(200).json({

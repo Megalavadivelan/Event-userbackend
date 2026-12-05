@@ -145,7 +145,7 @@ test("sends only the exact Mongo event to Gemini for a concise overview", async 
   });
 
   assert.match(result.answer, /^The Future Tech Summit is upcoming\./);
-  assert.match(result.answer, /Have a wonderful day!$/);
+  assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
   assert.deepEqual(result.events, []);
   assert.equal(
     providerPayload.url,
@@ -199,7 +199,7 @@ test("uses Gemini to explain verified event descriptions without inventing atten
   assert.match(prompt, /Future Tech Summit/);
   assert.doesNotMatch(prompt, /Unrelated Gala/);
   assert.match(result.answer, /^The event record does not list student eligibility\./);
-  assert.match(result.answer, /Have a wonderful day!$/);
+  assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
   assert.deepEqual(result.events, []);
 });
 
@@ -312,14 +312,14 @@ test("answers individual event facts and complete details deterministically", as
     timeZone,
   });
 
-  assert.match(date.answer, /^2026-01-03\n\n/);
-  assert.match(time.answer, /^10:00\n\n/);
-  assert.match(venue.answer, /^Violet Hall\n\n/);
-  assert.match(description.answer, /^A conference about emerging technology\.\n\n/);
-  assert.match(tanglishVenue.answer, /^Violet Hall\n\n/);
-  assert.match(tamilDate.answer, /^2026-01-03\n\nஇனிய நாளாக அமையட்டும்!$/);
-  assert.match(tanglishDate.answer, /^2026-01-03\n\n/);
-  assert.match(countdown.answer, /^2 days left\.\n\n/);
+  assert.equal(date.answer, "2026-01-03");
+  assert.equal(time.answer, "10:00");
+  assert.equal(venue.answer, "Violet Hall");
+  assert.equal(description.answer, "A conference about emerging technology.");
+  assert.equal(tanglishVenue.answer, "Violet Hall");
+  assert.equal(tamilDate.answer, "2026-01-03");
+  assert.equal(tanglishDate.answer, "2026-01-03");
+  assert.equal(countdown.answer, "2 days left.");
   assert.deepEqual(date.events, []);
   assert.match(details.answer, /Event: Future Tech Summit/);
   assert.match(details.answer, /Category: Technology/);
@@ -341,7 +341,7 @@ test("reports missing event fields instead of guessing", async () => {
   });
 
   assert.match(result.answer, /^The event time is not listed\./);
-  assert.match(result.answer, /Have a wonderful day!$/);
+  assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
 });
 
 test("event facts take priority when event names overlap with help keywords", async () => {
@@ -355,7 +355,7 @@ test("event facts take priority when event names overlap with help keywords", as
     message: "How do I book a ticket?",
   });
 
-  assert.match(eventDate.answer, /^2026-01-03\n\n/);
+  assert.equal(eventDate.answer, "2026-01-03");
   assert.match(bookingHelp.answer, /Choose an event from the Events page/);
 });
 
@@ -391,9 +391,9 @@ test("uses recent event context for follow-ups without mixing a newly named even
     history: [{ role: "user", content: "Tell me about Future Tech Summit" }],
   });
 
-  assert.match(followUp.answer, /^2026-01-03\n\n/);
-  assert.match(locationFollowUp.answer, /^Violet Hall\n\n/);
-  assert.match(switchedEvent.answer, /^18:30\n\n/);
+  assert.equal(followUp.answer, "2026-01-03");
+  assert.equal(locationFollowUp.answer, "Violet Hall");
+  assert.equal(switchedEvent.answer, "18:30");
 });
 
 test("understands paraphrased facts, spelling mistakes, and event comparisons", async () => {
@@ -423,10 +423,10 @@ test("understands paraphrased facts, spelling mistakes, and event comparisons", 
     message: "Which event happens first, Future Tech Summit or Cultural Gala?",
   });
 
-  assert.match(weekday.answer, /^Saturday, 2026-01-03\n\n/);
-  assert.match(tomorrow.answer, /^No, this event is not tomorrow\.\n\n/);
-  assert.match(countdown.answer, /^In 2 days, 10 hours\n\n/);
-  assert.match(typo.answer, /^Chennai\n\n/);
+  assert.equal(weekday.answer, "Saturday, 2026-01-03");
+  assert.equal(tomorrow.answer, "No, this event is not tomorrow.");
+  assert.equal(countdown.answer, "In 2 days, 10 hours");
+  assert.equal(typo.answer, "Chennai");
   assert.match(comparison.answer, /Future Tech Summit — Category: Technology/);
   assert.match(comparison.answer, /Cultural Gala — Category: Cultural/);
   assert.deepEqual(
@@ -454,7 +454,7 @@ test("does not select an event from a weak single-word overlap", async () => {
   assert.deepEqual(result.events, []);
 });
 
-test("avoids repeating its closing greeting on consecutive replies", async () => {
+test("adds a closing greeting only after an explicit conversation-ending message", async () => {
   const service = createDeterministicService([futureTechnologyEvent]);
   const first = await service.ask({
     message: "When is Future Tech Summit?",
@@ -463,10 +463,17 @@ test("avoids repeating its closing greeting on consecutive replies", async () =>
     message: "What time does Future Tech Summit start?",
     history: [{ role: "assistant", content: first.answer }],
   });
+  const ending = await service.ask({
+    message: "No, that's all. Thank you!",
+    history: [
+      { role: "user", content: "When is Future Tech Summit?" },
+      { role: "assistant", content: first.answer },
+    ],
+  });
 
-  const firstClosing = first.answer.split("\n\n").pop();
-  const secondClosing = second.answer.split("\n\n").pop();
-  assert.notEqual(firstClosing, secondClosing);
+  assert.equal(first.answer, "2026-01-03");
+  assert.equal(second.answer, "10:00");
+  assert.equal(ending.answer, "You're welcome!\n\nHave a wonderful day!");
 });
 
 test("clarifies ambiguous event names and reports an explicit missing event", async () => {
@@ -489,6 +496,10 @@ test("clarifies ambiguous event names and reports an explicit missing event", as
   assert.match(ambiguous.answer, /Which one do you mean/);
   assert.match(ambiguous.answer, /Tech Fest 2026/);
   assert.match(ambiguous.answer, /Tech Fest Community/);
+  assert.doesNotMatch(
+    ambiguous.answer,
+    /Have a wonderful day|Happy exploring with Eventora/
+  );
   assert.match(missing.answer, /couldn't find that event/i);
 });
 
@@ -518,6 +529,66 @@ test("matches event names case-insensitively and preserves database casing", asy
     assert.match(result.answer, new RegExp(`Event: ${databaseName}`));
     assert.match(result.answer, /Date: 2026-01-03/);
   }
+});
+
+test("keeps question intent and the original event record across case variations", async () => {
+  const techFest = {
+    ...futureTechnologyEvent,
+    name: "Tech Fest",
+    venue: "Violet Hall",
+  };
+  let prompt;
+  const service = createChatbotService({
+    eventModel: createEventModel([
+      techFest,
+      { ...culturalEvent, _id: "other-event", name: "Cultural Gala" },
+    ]),
+    apiKey: "test-key",
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
+    fetchImpl: async (url, options) => {
+      prompt = JSON.parse(options.body).systemInstruction.parts[0].text;
+      return createProviderResponse("Tech Fest is a technology conference.");
+    },
+  });
+
+  const date = await service.ask({ message: "WHEN IS TECH FEST?" });
+  const venue = await service.ask({ message: "WHERE IS TECH FEST?" });
+  const countdown = await service.ask({
+    message: "How many days left for TECH FEST?",
+  });
+  const description = await service.ask({
+    message: "tell me about tEcH fEsT",
+  });
+
+  assert.equal(date.answer, "2026-01-03");
+  assert.equal(venue.answer, "Violet Hall");
+  assert.equal(countdown.answer, "2 days left.");
+  assert.equal(description.answer, "Tech Fest is a technology conference.");
+  assert.match(prompt, /"name":"Tech Fest"/);
+  assert.doesNotMatch(prompt, /Cultural Gala/);
+  assert.doesNotMatch(
+    `${date.answer} ${venue.answer} ${countdown.answer} ${description.answer}`,
+    /Have a wonderful day|Happy exploring with Eventora/
+  );
+});
+
+test("does not treat case-only duplicate records as separate event matches", async () => {
+  const service = createDeterministicService([
+    { ...futureTechnologyEvent, name: "Tech Fest" },
+    {
+      ...futureTechnologyEvent,
+      _id: "duplicate-case-event",
+      name: "TECH FEST",
+    },
+  ]);
+  const result = await service.ask({
+    message: "When is tEcH fEsT?",
+  });
+  const list = await service.ask({ message: "Show all upcoming events" });
+
+  assert.equal(result.answer, "2026-01-03");
+  assert.equal(list.events.length, 1);
+  assert.equal(list.events[0].name, "Tech Fest");
 });
 
 test("supports partial event-name matches while clarifying similar titles", async () => {
@@ -609,7 +680,7 @@ test("returns only filtered event lists for upcoming, category, and date searche
     tamilTechnology.events.map((event) => event.name),
     ["Tech Future", "Tech Community"]
   );
-  assert.match(tamilTechnology.answer, /இனிய நாளாக அமையட்டும்!$/);
+  assert.doesNotMatch(tamilTechnology.answer, /இனிய நாளாக அமையட்டும்!/);
   assert.deepEqual(
     available.events.map((event) => event.name),
     ["Tech Future", "Sports Expo", "Tech Community"]
@@ -671,6 +742,7 @@ test("answers verified Eventora help and contact questions without Gemini", asyn
 
   assert.match(organize.answer, /Organizing an event with Eventora is simple/);
   assert.match(organize.answer, /estimated budget is optional/i);
+  assert.doesNotMatch(organize.answer, /Thank you for choosing Eventora/);
   assert.match(email.answer, /support@eventmanagement\.com/);
   assert.match(phone.answer, /\+91 98765 43210/);
   assert.match(contact.answer, /\/contact/);
@@ -678,7 +750,7 @@ test("answers verified Eventora help and contact questions without Gemini", asyn
   assert.match(booking.answer, /up to 4 tickets/);
   assert.match(bookingStatus.answer, /\/mybookings/);
   assert.match(myBookings.answer, /\/mybookings/);
-  assert.match(cancellation.answer, /does not provide a cancellation/i);
+  assert.match(cancellation.answer, /which event you want to cancel/i);
   assert.match(profile.answer, /\/profile/);
   assert.match(logout.answer, /Sign Out/);
   assert.match(general.answer, /help with Eventora events/i);

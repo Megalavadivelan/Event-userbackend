@@ -11,6 +11,7 @@ const {
   getBookings,
   getIndividualBooking,
   getUserBookings,
+  cancelBooking,
   resendBookingConfirmation,
 } = require("../controller/BookTicketController");
 
@@ -41,6 +42,12 @@ router.get(
   "/user/:userId",
   authMiddleware,
   getUserBookings
+);
+
+router.patch(
+  "/cancel/:id",
+  authMiddleware,
+  cancelBooking
 );
 
 router.post(

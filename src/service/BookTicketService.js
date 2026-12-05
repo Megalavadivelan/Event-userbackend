@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 const BookTicketModel = require("../model/BookTicketModel");
 const SignupModel = require("../model/SignupModel");
 const EventModel = require("../model/EventModel");
+const { getTimeParts, parseEventStart } = require("./ChatbotService");
 
 // =====================================================
 // CREATE BOOKING
@@ -251,10 +252,26 @@ const getUserBookingsData = async (userId) => {
 // CANCEL BOOKING - OWNER OR ADMIN
 // =====================================================
 
-const cancelBookingData = async (id, userId, isAdmin) => {
+const cancelBookingData = async (
+  id,
+  userId,
+  isAdmin,
+  options = {}
+) => {
   try {
+    const {
+      bookingModel = BookTicketModel,
+      eventModel = EventModel,
+      timeZone = "UTC",
+      now = () => new Date(),
+    } = options;
+
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return { success: false, message: "Invalid booking ID." };
+      return {
+        success: false,
+        code: "INVALID_BOOKING_ID",
+        message: "Invalid booking ID.",
+      };
     }
 
     const query = { _id: id };
@@ -263,14 +280,73 @@ const cancelBookingData = async (id, userId, isAdmin) => {
       query.userId = userId;
     }
 
-    const booking = await BookTicketModel.findOne(query);
+    const booking = await bookingModel.findOne(query);
 
     if (!booking) {
-      return { success: false, message: "Booking not found." };
+      return {
+        success: false,
+        code: "BOOKING_NOT_FOUND",
+        message: "Booking not found.",
+      };
     }
 
     if (booking.status === "Cancelled") {
-      return { success: false, message: "Booking is already cancelled." };
+      return {
+        success: false,
+        code: "BOOKING_ALREADY_CANCELLED",
+        message: "Booking is already cancelled.",
+      };
+    }
+
+    const event = await eventModel
+      .findById(booking.eventId)
+      .select("date time status")
+      .lean();
+    const eventStart = event && parseEventStart(event, timeZone);
+    if (!event || !event.date || !eventStart) {
+      return {
+        success: false,
+        code: "EVENT_DATE_UNAVAILABLE",
+        message: "The event date cannot be verified; the booking was not cancelled.",
+      };
+    }
+
+    if (event.status === "Completed") {
+      return {
+        success: false,
+        code: "EVENT_COMPLETED",
+        message: "The event has already taken place; the booking was not cancelled.",
+      };
+    }
+
+    if (event.status !== "Ongoing") {
+      const getLocalDateKey = (date) =>
+        new Intl.DateTimeFormat("en-CA", {
+          timeZone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        })
+          .formatToParts(date)
+          .filter((part) => part.type !== "literal")
+          .map((part) => part.value)
+          .join("-");
+      const eventDateKey = getLocalDateKey(eventStart);
+      const currentTime = now();
+      const todayDateKey = getLocalDateKey(currentTime);
+      const eventHasTime = Boolean(getTimeParts(event.time));
+      const hasPassed =
+        eventDateKey < todayDateKey ||
+        (eventDateKey === todayDateKey &&
+          eventHasTime &&
+          eventStart.getTime() <= currentTime.getTime());
+      if (hasPassed) {
+        return {
+          success: false,
+          code: "EVENT_COMPLETED",
+          message: "The event has already taken place; the booking was not cancelled.",
+        };
+      }
     }
 
     booking.status = "Cancelled";
@@ -282,8 +358,15 @@ const cancelBookingData = async (id, userId, isAdmin) => {
       booking,
     };
   } catch (error) {
-    console.error("CANCEL BOOKING ERROR:", error);
-    return { success: false, message: error.message };
+    console.error("CANCEL BOOKING ERROR:", {
+      name: error instanceof Error ? error.name : "UnknownError",
+      ...(typeof error?.code === "string" ? { code: error.code } : {}),
+    });
+    return {
+      success: false,
+      code: "CANCELLATION_FAILED",
+      message: "Unable to cancel booking. Please try again.",
+    };
   }
 };
 

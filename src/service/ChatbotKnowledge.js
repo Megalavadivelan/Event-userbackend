@@ -167,6 +167,12 @@ const TAMIL_CLOSING_GREETINGS = [
   "Eventora-வைத் தேர்ந்தெடுத்ததற்கு நன்றி!",
   "நிகழ்ச்சியை மகிழ்ச்சியாக அனுபவியுங்கள்!",
 ];
+const CANCELLATION_EVENT_PROMPT =
+  "Sure! Could you please tell me which event you want to cancel?";
+const CANCELLATION_CONFIRMATION_PROMPT =
+  "Would you like me to proceed with cancelling your booking?";
+const CANCELLATION_CHOICE_PROMPT =
+  "Which event booking would you like to cancel?";
 
 function normalizeText(value) {
   return String(value || "")
@@ -356,6 +362,30 @@ function scoreEventName(event, message) {
   return score;
 }
 
+function getEventIdentity(event) {
+  return JSON.stringify([
+    normalizeEventName(event.name),
+    String(event.category || "").trim().toLowerCase(),
+    String(event.date || "").trim(),
+    String(event.time || "").trim().toLowerCase(),
+    String(event.venue || "").trim().toLowerCase(),
+    String(event.location || "").trim().toLowerCase(),
+    String(event.description || "").trim().toLowerCase(),
+    String(event.status || "").trim().toLowerCase(),
+  ]);
+}
+
+function dedupeEquivalentEvents(events) {
+  const unique = new Map();
+  for (const event of events) {
+    const identity = getEventIdentity(event);
+    if (!unique.has(identity)) {
+      unique.set(identity, event);
+    }
+  }
+  return [...unique.values()];
+}
+
 function areOneTypoApart(left, right) {
   const leftIsTamil = /[\u0B80-\u0BFF]/.test(left);
   const rightIsTamil = /[\u0B80-\u0BFF]/.test(right);
@@ -405,7 +435,7 @@ function areOneTypoApart(left, right) {
 }
 
 function rankEventNameMatches(events, message) {
-  return events
+  return dedupeEquivalentEvents(events)
     .map((event) => ({ event, score: scoreEventName(event, message) }))
     .filter(({ score }) => score >= 40)
     .sort((left, right) => right.score - left.score);
@@ -465,7 +495,7 @@ function selectEventList(events, message, now, timeZone) {
         areOneTypoApart(token, normalizeText(category))
       )
   );
-  const matched = events.filter((event) => {
+  const matched = dedupeEquivalentEvents(events.filter((event) => {
     if (recommendation && event.status !== "Upcoming") {
       return false;
     }
@@ -516,7 +546,7 @@ function selectEventList(events, message, now, timeZone) {
       Boolean(requestedDateRange) ||
       recommendation
     );
-  });
+  }));
 
   const sorted = matched.sort((left, right) => {
     if (!left.startsAt) return 1;
@@ -634,6 +664,17 @@ function appendClosingGreeting(answer, { history = [], message = "" } = {}) {
       ""
     )
     .trim();
+    const endingType =
+      getConversationEndingType(message) ||
+      (getCancellationPhase(message, history) === "confirmation" &&
+      isCancellationDeclined(message)
+        ? "done"
+        : "");
+
+  if (!endingType || /[?？]/.test(cleanAnswer)) {
+    return cleanAnswer;
+  }
+
   const previousAnswer = [...history]
     .reverse()
     .find((item) => item.role === "assistant")?.content;
@@ -646,6 +687,337 @@ function appendClosingGreeting(answer, { history = [], message = "" } = {}) {
   return `${cleanAnswer}\n\n${closing}`;
 }
 
+function getConversationEndingType(message) {
+  const normalized = normalizeText(message);
+  if (
+    /^(?:(?:no )?(?:that s all|that is all|that s it|that is it|nothing else|all done)(?: (?:thank you|thanks))?|(?:thank you|thanks)(?: (?:that s all|that is all|that s it|that is it|nothing else|all done)| so much| a lot)?|no (?:thanks|thank you)|(?:goodbye|bye|see you|take care)(?: for now| soon| later)?)$/.test(
+      normalized
+    )
+  ) {
+    return /^(?:goodbye|bye|see you|take care)/.test(normalized)
+      ? "farewell"
+      : /^(?:thank you|thanks|no thanks|no thank you)/.test(normalized) ||
+          /(?:thank you|thanks)$/.test(normalized)
+        ? "thanks"
+        : "done";
+  }
+
+  if (
+    /^(?:நன்றி|மிக்க நன்றி|அவ்வளவுதான்|அவ்வளவு தான்|போதும்|பிரியாவிடை)$/.test(
+      normalized
+    )
+  ) {
+    return normalized === "பிரியாவிடை" ? "farewell" : "thanks";
+  }
+
+  return "";
+}
+
+function getConversationEndingResponse(message) {
+  const endingType = getConversationEndingType(message);
+  if (!endingType) {
+    return null;
+  }
+
+  if (/[\u0B80-\u0BFF]/.test(message)) {
+    return endingType === "farewell"
+      ? "விடைபெறுகிறேன்!"
+      : "உதவியதில் மகிழ்ச்சி!";
+  }
+
+  if (endingType === "farewell") {
+    return "Goodbye!";
+  }
+  if (endingType === "done") {
+    return "Understood. I'm here whenever you need help.";
+  }
+  return "You're welcome!";
+}
+
+function getCancellationPhase(message, history = []) {
+  const lastAssistantMessage = [...history]
+    .reverse()
+    .find((item) => item.role === "assistant");
+  const lastContent = String(lastAssistantMessage?.content || "");
+
+  if (
+    !lastContent.includes(CANCELLATION_CONFIRMATION_PROMPT) &&
+    getConversationEndingType(message)
+  ) {
+    return "";
+  }
+
+  if (
+    lastAssistantMessage?.bookingIds?.length &&
+    lastContent.includes(CANCELLATION_CONFIRMATION_PROMPT)
+  ) {
+    return "confirmation";
+  }
+  if (
+    lastAssistantMessage?.bookingIds?.length &&
+    lastContent.includes(CANCELLATION_CHOICE_PROMPT)
+  ) {
+    return "event";
+  }
+  if (lastContent.includes(CANCELLATION_EVENT_PROMPT)) {
+    return "event";
+  }
+  if (
+    /\bcancel\b|\bcancellation\b|\brefund\b|ரத்து|ரத்து செய்ய/.test(
+      normalizeText(message)
+    )
+  ) {
+    return "start";
+  }
+
+  return "";
+}
+
+function isCancellationConfirmed(message) {
+  const normalized = normalizeText(message);
+  return /^(yes|yeah|yep|sure|confirm|confirmed|proceed|go ahead|do it|yes please|yes cancel|cancel it|ஆம்|சரி|செய்யுங்கள்)$/.test(
+    normalized
+  );
+}
+
+function isCancellationDeclined(message) {
+  const normalized = normalizeText(message);
+  return /^(?:no|no thanks|no thank you|not now|do not|dont|stop|no that s all(?: thank you| thanks)?|no that is all(?: thank you| thanks)?|no that s it(?: thank you| thanks)?|வேண்டாம்)$/.test(
+    normalized
+  );
+}
+
+function getCancellationEvent(booking, events) {
+  const eventId = String(booking.eventId || "");
+  const event = events.find((item) => item._id === eventId);
+  if (event) {
+    return event;
+  }
+
+  return {
+    _id: eventId,
+    name: String(booking.eventName || ""),
+    category: "",
+    date: "",
+    time: "",
+    venue: "",
+    location: "",
+    description: "",
+    status: "",
+    startsAt: null,
+    countdown: "",
+  };
+}
+
+function getCancellationDate(event, timeZone, tamil) {
+  if (!event.startsAt) {
+    return "";
+  }
+
+  return new Intl.DateTimeFormat(tamil ? "ta-IN" : "en-IN", {
+    timeZone,
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(event.startsAt));
+}
+
+function resolveCancellationResponse({
+  message,
+  history,
+  bookings,
+  events,
+  now,
+  timeZone,
+}) {
+  const phase = getCancellationPhase(message, history);
+  if (!phase) {
+    return null;
+  }
+
+  const tamil = /[\u0B80-\u0BFF]/.test(message);
+  if (phase === "start") {
+    return {
+      answer: tamil
+        ? "சரி! எந்த நிகழ்ச்சியை ரத்து செய்ய விரும்புகிறீர்கள்?"
+        : CANCELLATION_EVENT_PROMPT,
+      events: [],
+    };
+  }
+
+  const allBookings = Array.isArray(bookings) ? bookings : [];
+  const candidates = allBookings.map((booking) => ({
+    booking,
+    event: getCancellationEvent(booking, events),
+  }));
+
+  if (phase === "confirmation") {
+    const confirmation = [...history]
+      .reverse()
+      .find(
+        (item) =>
+          item.role === "assistant" &&
+          item.bookingIds?.length &&
+          item.content.includes(CANCELLATION_CONFIRMATION_PROMPT)
+      );
+    const selected = candidates.find(
+      ({ booking }) =>
+        String(booking._id) === String(confirmation?.bookingIds?.[0])
+    );
+
+    if (!selected || selected.booking.status !== "Confirmed") {
+      return {
+        answer: tamil
+          ? "இந்த booking இனி உறுதிசெய்யப்பட்ட நிலையில் இல்லை. உங்கள் My Bookings பக்கத்தைச் சரிபார்க்கவும்."
+          : "This booking is no longer confirmed. Please check My Bookings for its current status.",
+        events: [],
+      };
+    }
+
+    if (isCancellationDeclined(message)) {
+      return {
+        answer: tamil
+          ? `சரி, ${selected.event.name} booking-ஐ ரத்து செய்ய மாட்டேன்.`
+          : `Okay, I won't cancel your booking for ${selected.event.name}.`,
+        events: [],
+      };
+    }
+
+    if (!isCancellationConfirmed(message)) {
+      return {
+        answer: tamil
+          ? `ரத்து செய்ய "ஆம்" அல்லது வேண்டாம் எனத் தெரிவிக்கவும். ${CANCELLATION_CONFIRMATION_PROMPT}`
+          : `Please reply yes or no. ${CANCELLATION_CONFIRMATION_PROMPT}`,
+        events: [{ ...selected.event, bookingId: String(selected.booking._id) }],
+      };
+    }
+
+    if (!selected.event.date || !selected.event.startsAt) {
+      return {
+        answer: tamil
+          ? "நிகழ்ச்சியின் தேதியை Eventora பதிவுகளில் சரிபார்க்க முடியவில்லை; எனவே booking-ஐ ரத்து செய்ய முடியாது."
+          : "I can't verify the event date in Eventora, so I can't submit this cancellation.",
+        events: [],
+      };
+    }
+
+    if (selected.event.status === "Completed") {
+      return {
+        answer: tamil
+          ? `${selected.event.name} நிகழ்ச்சி நிறைவடைந்துள்ளது; booking-ஐ ரத்து செய்ய முடியாது.`
+          : `${selected.event.name} has already taken place, so the booking can't be cancelled.`,
+        events: [],
+      };
+    }
+
+    return {
+      answer: tamil
+        ? `${selected.event.name} booking-க்கான ரத்து கோரிக்கையைச் சமர்ப்பிக்கிறேன்.`
+        : `I'll submit the cancellation for your ${selected.event.name} booking now.`,
+      events: [
+        {
+          ...selected.event,
+          bookingId: String(selected.booking._id),
+          cancellationAction: "cancel",
+        },
+      ],
+    };
+  }
+
+  if (phase !== "event") {
+    return null;
+  }
+
+  const confirmedBookings = candidates.filter(
+    ({ booking }) => booking.status === "Confirmed"
+  );
+  const activeMatches = rankEventNameMatches(
+    confirmedBookings.map(({ event }) => event),
+    message
+  );
+  if (!activeMatches.length) {
+    const cancelledMatches = rankEventNameMatches(
+      candidates
+        .filter(({ booking }) => booking.status === "Cancelled")
+        .map(({ event }) => event),
+      message
+    );
+    if (cancelledMatches.length) {
+      return {
+        answer: tamil
+          ? `உங்கள் ${cancelledMatches[0].event.name} booking ஏற்கனவே ரத்து செய்யப்பட்டுள்ளது.`
+          : `Your booking for ${cancelledMatches[0].event.name} has already been cancelled.`,
+        events: [],
+      };
+    }
+
+    return {
+      answer: tamil
+        ? "உங்கள் bookings-ல் அந்த நிகழ்ச்சிக்கான உறுதிசெய்யப்பட்ட booking கிடைக்கவில்லை."
+        : "I couldn't find a confirmed booking for that event in your bookings.",
+      events: [],
+    };
+  }
+
+  const matchedBookings = activeMatches.map(({ event }) =>
+    confirmedBookings.find(({ event: candidate }) => candidate === event)
+  );
+  if (
+    activeMatches.length > 1 &&
+    activeMatches[0].score - activeMatches[1].score < 12
+  ) {
+    const choices = matchedBookings.filter(Boolean).slice(0, 2);
+    const labels = choices.map(
+      ({ event }) => `${event.name}${event.date ? ` (${event.date})` : ""}`
+    );
+    return {
+      answer: tamil
+        ? `பல நிகழ்ச்சிகள் பொருந்துகின்றன: ${labels.join(", ")}. எந்த நிகழ்ச்சி booking-ஐ ரத்து செய்ய விரும்புகிறீர்கள்?`
+        : `I found several matching events in your confirmed bookings: ${labels.join(", ")}. ${CANCELLATION_CHOICE_PROMPT}`,
+      events: choices.map(({ booking, event }) => ({
+        ...event,
+        bookingId: String(booking._id),
+      })),
+    };
+  }
+
+  const selected = matchedBookings[0];
+  if (!selected) {
+    return {
+      answer: tamil
+        ? "பொருந்தும் booking-ஐ அடையாளம் காண முடியவில்லை. நிகழ்ச்சியின் முழுப் பெயரைச் சொல்லவும்."
+        : "I couldn't identify the matching booking. Please provide the full event name.",
+      events: [],
+    };
+  }
+
+  const { booking, event } = selected;
+  if (!event.date || !event.startsAt) {
+    return {
+      answer: tamil
+        ? `${event.name} booking உள்ளது; ஆனால் நிகழ்ச்சியின் தேதியைச் சரிபார்க்க முடியவில்லை.`
+        : `I found your booking for ${event.name}, but the event date is not available in the event records.`,
+      events: [],
+    };
+  }
+  if (event.status === "Completed") {
+    return {
+      answer: tamil
+        ? `${event.name} நிகழ்ச்சி ஏற்கனவே நிறைவடைந்துள்ளது.`
+        : `${event.name} has already taken place, so the booking can't be cancelled.`,
+      events: [],
+    };
+  }
+
+  const date = getCancellationDate(event, timeZone, tamil);
+  return {
+    answer: tamil
+      ? `${event.name} நிகழ்ச்சிக்கான உங்கள் booking உறுதிசெய்யப்பட்டுள்ளது. நிகழ்ச்சி ${date} அன்று நடைபெறும். Eventora-வில் cancellation deadline அல்லது refund policy குறிப்பிடப்படவில்லை; எனவே cancellation window அல்லது refund-ஐ உறுதிப்படுத்த முடியவில்லை. ${CANCELLATION_CONFIRMATION_PROMPT}`
+      : `Your booking for ${event.name} is confirmed. The event is scheduled for ${date}. Eventora does not currently list a cancellation deadline or refund policy, so I can't confirm a cancellation window or refund. ${CANCELLATION_CONFIRMATION_PROMPT}`,
+    events: [{ ...event, bookingId: String(booking._id) }],
+  };
+}
+
 function getFaqResponse(message) {
   const normalized = normalizeText(message);
   const tamil = /[\u0B80-\u0BFF]/.test(message);
@@ -654,13 +1026,6 @@ function getFaqResponse(message) {
       normalized
     );
 
-  if (
-    /\bcancel\b|\bcancellation\b|\brefund\b|ரத்து|ரத்து செய்ய/.test(normalized)
-  ) {
-    return tamil || tanglish
-      ? "தற்போதைய My Bookings பக்கத்தில் cancel அல்லது refund செய்யும் வசதி இல்லை. உதவிக்கு Contact Us பக்கத்தில் Eventora குழுவைத் தொடர்புகொள்ளுங்கள்."
-      : "The current My Bookings page does not provide a cancellation or refund action. Please contact the Eventora team through the Contact Us page for help.";
-  }
   if (
     /\bphone\b|\bphone number\b|\bcall\b|\bcontact number\b|தொலைபேசி|எண்\b/.test(
       normalized
@@ -692,8 +1057,8 @@ function getFaqResponse(message) {
     )
   ) {
     return tamil || tanglish
-      ? "Eventora-வில் நிகழ்ச்சி ஏற்பாடு செய்வது எளிது!\n\n1. மேலே உள்ள navigation bar-இல் 'Organize Event' என்பதைத் தேர்ந்தெடுக்கவும்.\n2. Event request form-ஐத் திறக்கவும்.\n3. Organizer name, email, phone, event name, category, event date, location, expected participants, ticket fee மற்றும் description ஆகியவற்றை நிரப்பவும். Estimated budget விருப்பமானது.\n4. தகவல்களை சரிபார்த்து form-ஐச் சமர்ப்பிக்கவும்.\n\nஉங்கள் கோரிக்கையை Eventora குழு பரிசீலித்து, மேலும் தகவலுக்கு மின்னஞ்சலில் தொடர்புகொள்ளும்.\n\nEventora-வைத் தேர்ந்தெடுத்ததற்கு நன்றி!"
-      : "Organizing an event with Eventora is simple!\n\n1. Go to the 'Organize Event' option in the top navigation bar.\n2. Open the event request form.\n3. Fill in the required event details: organizer name, email, phone, event name, category, event date, location, expected participants, ticket fee, and description. Estimated budget is optional.\n4. Review your information and submit the form.\nOnce you submit your request, our Eventora team will review it and contact you through email with further information.\n\nThank you for choosing Eventora!";
+      ? "Eventora-வில் நிகழ்ச்சி ஏற்பாடு செய்வது எளிது!\n\n1. மேலே உள்ள navigation bar-இல் 'Organize Event' என்பதைத் தேர்ந்தெடுக்கவும்.\n2. Event request form-ஐத் திறக்கவும்.\n3. Organizer name, email, phone, event name, category, event date, location, expected participants, ticket fee மற்றும் description ஆகியவற்றை நிரப்பவும். Estimated budget விருப்பமானது.\n4. தகவல்களை சரிபார்த்து form-ஐச் சமர்ப்பிக்கவும்.\n\nஉங்கள் கோரிக்கையை Eventora குழு பரிசீலித்து, மேலும் தகவலுக்கு மின்னஞ்சலில் தொடர்புகொள்ளும்."
+      : "Organizing an event with Eventora is simple!\n\n1. Go to the 'Organize Event' option in the top navigation bar.\n2. Open the event request form.\n3. Fill in the required event details: organizer name, email, phone, event name, category, event date, location, expected participants, ticket fee, and description. Estimated budget is optional.\n4. Review your information and submit the form.\nOnce you submit your request, our Eventora team will review it and contact you through email with further information.";
   }
   if (
     /\bbooking status\b|\bstatus of (my|the) booking\b|\bcheck.*booking\b/.test(
@@ -830,6 +1195,7 @@ function resolveChatbotResponse({
   message,
   history = [],
   events,
+  bookings = [],
   now,
   timeZone,
 }) {
@@ -837,6 +1203,7 @@ function resolveChatbotResponse({
     message,
     history,
     events,
+    bookings,
     now,
     timeZone,
   });
@@ -853,9 +1220,27 @@ function resolveChatbotResponseContent({
   message,
   history = [],
   events,
+  bookings = [],
   now,
   timeZone,
 }) {
+  const cancellationResponse = resolveCancellationResponse({
+    message,
+    history,
+    bookings,
+    events: Array.isArray(events) ? events : [],
+    now: now instanceof Date ? now : new Date(),
+    timeZone: timeZone || "UTC",
+  });
+  if (cancellationResponse) {
+    return cancellationResponse;
+  }
+
+  const endingResponse = getConversationEndingResponse(message);
+  if (endingResponse) {
+    return { answer: endingResponse, events: [] };
+  }
+
   const intent = getEventIntent(message);
   const explicitMatches = rankEventNameMatches(events, message);
   const faqAnswer = getFaqResponse(message);
@@ -1204,8 +1589,10 @@ function resolveChatbotResponseContent({
 
 module.exports = {
   appendClosingGreeting,
+  getCancellationPhase,
   getRequestedDateRange,
   rankEventNameMatches,
+  resolveCancellationResponse,
   resolveChatbotResponse,
   selectEventList,
 };

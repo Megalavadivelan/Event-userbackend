@@ -1,6 +1,8 @@
 const EventModel = require("../model/EventModel");
+const BookTicketModel = require("../model/BookTicketModel");
 const {
   appendClosingGreeting,
+  getCancellationPhase,
   resolveChatbotResponse,
   selectEventList,
 } = require("./ChatbotKnowledge");
@@ -69,6 +71,22 @@ function getZonedParts(timestamp, timeZone) {
   );
 
   return values;
+}
+
+function getLocalDate(timestamp, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(timestamp));
+  const values = Object.fromEntries(
+    parts
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, part.value])
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
 }
 
 function convertZonedDateTimeToUtc(year, month, day, hour, minute, timeZone) {
@@ -182,11 +200,17 @@ function normalizeEvent(event, now, timeZone) {
   const start = parseEventStart(event, timeZone);
   const recordedStatus = normalizeStatus(event.status);
   let status = recordedStatus || "Upcoming";
+  const startDate = start ? getLocalDate(start.getTime(), timeZone) : "";
+  const currentDate = getLocalDate(now.getTime(), timeZone);
+  const hasElapsed =
+    start &&
+    start.getTime() <= now.getTime() &&
+    (Boolean(getTimeParts(event.time || event.eventTime)) ||
+      startDate < currentDate);
 
   if (
     (!recordedStatus || recordedStatus === "Upcoming") &&
-    start &&
-    start.getTime() <= now.getTime()
+    hasElapsed
   ) {
     status = "Completed";
   }
@@ -221,13 +245,14 @@ function selectRelevantEvents(events, message, now = new Date(), timeZone = "UTC
 
 function createChatbotService({
   eventModel = EventModel,
+  bookingModel = BookTicketModel,
   fetchImpl = globalThis.fetch,
   apiKey,
   model,
   now = () => new Date(),
 } = {}) {
   return {
-    async ask({ message, history = [], timeZone = "UTC" }) {
+    async ask({ message, history = [], timeZone = "UTC", userId }) {
       const eventDocuments = await eventModel
         .find({})
         .select(
@@ -238,10 +263,25 @@ function createChatbotService({
       const events = eventDocuments.map((event) =>
         normalizeEvent(event, currentTime, timeZone)
       );
+      const cancellationPhase = getCancellationPhase(message, history);
+      let bookings = [];
+      if (
+        userId &&
+        (cancellationPhase === "event" ||
+          cancellationPhase === "confirmation")
+      ) {
+        bookings = await bookingModel
+          .find({ userId })
+          .select(
+            "_id userId eventId eventName eventDate eventTime status bookingDate numberOfTickets"
+          )
+          .lean();
+      }
       const resolved = resolveChatbotResponse({
         message,
         history,
         events,
+        bookings,
         now: currentTime,
         timeZone,
       });
@@ -282,7 +322,7 @@ function createChatbotService({
         "Answer the user's exact question calmly, clearly, and in the language they used when possible.",
         "Use only facts in the verified event record below. Never infer eligibility, activities, facilities, price, or other details that are not recorded.",
         "If the record does not contain requested information, say that it is not listed. Do not invent details or mention unrelated events.",
-        "Keep the answer concise unless the user asks for complete details. Do not add a greeting or repeat conversation history; the backend adds one closing greeting.",
+        "Keep the answer concise unless the user asks for complete details. Do not add a greeting, sign-off, or repeat conversation history. The backend adds a closing greeting only when the user clearly signals the conversation is ending and the answer does not ask a question.",
         `Current time: ${currentTime.toISOString()}. User time zone: ${timeZone}.`,
         `Verified event record: ${JSON.stringify(resolved.event)}`,
       ].join("\n");
@@ -389,6 +429,7 @@ function createChatbotService({
 module.exports = {
   ChatbotServiceError,
   createChatbotService,
+  getTimeParts,
   normalizeEvent,
   parseEventStart,
   selectRelevantEvents,

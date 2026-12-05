@@ -9,6 +9,7 @@ const {
   getBookingsData,
   getIndividualBookingData,
   getUserBookingsData,
+  cancelBookingData,
 } = require("../service/BookTicketService");
 
 const createResendConfirmationHandler = (
@@ -183,11 +184,62 @@ const getUserBookings = async (req, res) => {
   }
 };
 
+const cancelBooking = async (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication is required.",
+    });
+  }
+
+  const timeZone = req.body?.timeZone || "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+  } catch {
+    return res.status(400).json({
+      success: false,
+      message: "Time zone must be a valid time-zone name.",
+    });
+  }
+
+  try {
+    const result = await cancelBookingData(
+      req.params.id,
+      req.userId,
+      false,
+      { timeZone }
+    );
+    const statusCode = result.success
+      ? 200
+      : result.code === "INVALID_BOOKING_ID"
+        ? 400
+        : result.code === "BOOKING_NOT_FOUND"
+          ? 404
+          : result.code === "BOOKING_ALREADY_CANCELLED" ||
+              result.code === "EVENT_COMPLETED"
+            ? 409
+            : result.code === "EVENT_DATE_UNAVAILABLE"
+              ? 422
+              : 500;
+
+    return res.status(statusCode).json(result);
+  } catch (error) {
+    console.error("CANCEL BOOKING REQUEST FAILED:", {
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
+    return res.status(500).json({
+      success: false,
+      message: "Unable to cancel booking. Please try again.",
+    });
+  }
+};
+
 module.exports = {
   createBooking,
   getBookings,
   getIndividualBooking,
   getUserBookings,
+  cancelBooking,
   resendBookingConfirmation,
   createResendConfirmationHandler,
 };
