@@ -39,6 +39,13 @@ router.get(
   eventController.getSingleEvent
 );
 
+router.get(
+  "/availability/:id",
+  authMiddleware,
+  roleMiddleware("organizer", "admin"),
+  eventController.getEventAvailability
+);
+
 // =====================================================
 // UPDATE EVENT - ORGANIZER & ADMIN
 // =====================================================

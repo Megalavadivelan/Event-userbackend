@@ -102,6 +102,23 @@ const BookTicketSchema = new mongoose.Schema(
       trim: true,
     },
 
+    idempotencyKey: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 8,
+      maxlength: 128,
+      match: /^[A-Za-z0-9._:-]+$/,
+      select: false,
+    },
+
+    idempotencyPayloadHash: {
+      type: String,
+      required: true,
+      match: /^[a-f0-9]{64}$/,
+      select: false,
+    },
+
     // =================================================
     // TICKET DETAILS
     // =================================================
@@ -186,11 +203,18 @@ const BookTicketSchema = new mongoose.Schema(
       type: String,
       enum: [
         "Not Requested",
+        "Processing",
         "Mock Refunded",
         "Not Applicable",
         "Failed",
       ],
       default: "Not Requested",
+    },
+
+    cancellationProcessing: {
+      type: Boolean,
+      default: false,
+      select: false,
     },
 
     refundAmount: {
@@ -229,6 +253,17 @@ BookTicketSchema.index(
     partialFilterExpression: { "attendees.seatNumber": { $type: "string" } },
   }
 );
+
+BookTicketSchema.index(
+  { userId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+    name: "uniq_booking_idempotency_per_user",
+  }
+);
+
+BookTicketSchema.index({ eventId: 1, status: 1 });
 
 module.exports = mongoose.model(
   "BookTicket",

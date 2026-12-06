@@ -2,6 +2,7 @@
 const express = require("express");
 const cors = require("cors");
 const mongoose = require("mongoose");
+const BookTicketModel = require("./src/model/BookTicketModel");
 
 require("dotenv").config();
 
@@ -104,20 +105,47 @@ app.use(
 // MONGODB CONNECTION
 // =====================================================
 
+let connectionPromise;
+let bookingIndexPromise;
+
 const connectDB = async () => {
-  if (mongoose.connection.readyState === 1) {
-    return;
+  if (mongoose.connection.readyState !== 1) {
+    if (!process.env.MONGO_URI) {
+      throw new Error("MONGO_URI is not defined");
+    }
+
+    if (!connectionPromise) {
+      connectionPromise = mongoose
+        .connect(process.env.MONGO_URI, {
+          serverSelectionTimeoutMS: 10000,
+        })
+        .then(() => {
+          console.log("MongoDB connected successfully");
+        })
+        .catch((error) => {
+          connectionPromise = null;
+          throw error;
+        });
+    }
+    await connectionPromise;
   }
 
-  if (!process.env.MONGO_URI) {
-    throw new Error("MONGO_URI is not defined");
+  if (!bookingIndexPromise) {
+    bookingIndexPromise = BookTicketModel.collection
+      .createIndex(
+        { userId: 1, idempotencyKey: 1 },
+        {
+          unique: true,
+          partialFilterExpression: { idempotencyKey: { $type: "string" } },
+          name: "uniq_booking_idempotency_per_user",
+        }
+      )
+      .catch((error) => {
+        bookingIndexPromise = null;
+        throw error;
+      });
   }
-
-  await mongoose.connect(process.env.MONGO_URI, {
-    serverSelectionTimeoutMS: 10000,
-  });
-
-  console.log("MongoDB connected successfully");
+  await bookingIndexPromise;
 };
 
 // =====================================================

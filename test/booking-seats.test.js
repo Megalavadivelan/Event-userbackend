@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const mongoose = require("mongoose");
 const { createBookingData } = require("../src/service/BookTicketService");
 
 const userId = "507f1f77bcf86cd799439011";
@@ -7,12 +8,12 @@ const eventId = "507f1f77bcf86cd799439012";
 
 const bookingBody = {
   eventId,
-  eventName: "Galaxy Night",
+  eventName: "Untrusted client event name",
   eventDate: "2030-08-15",
   eventTime: "7:30 PM",
   eventLocation: "Moon Hall",
   eventCategory: "Music",
-  ticketPrice: 40,
+  ticketPrice: 1,
   numberOfTickets: 2,
   attendees: [
     { name: "Alex One", email: "shared@example.com", phone: "9876543210" },
@@ -20,77 +21,218 @@ const bookingBody = {
   ],
 };
 
-const createDependencies = ({ allocatedSeatCount = 0, onCreate } = {}) => {
-  let seatCount = allocatedSeatCount;
+const makeQuery = (getValue) => ({
+  select() {
+    return this;
+  },
+  session() {
+    return this;
+  },
+  lean() {
+    return this;
+  },
+  then(resolve, reject) {
+    return Promise.resolve().then(getValue).then(resolve, reject);
+  },
+});
+
+const createDependencies = ({
+  allocatedSeatCount = 0,
+  totalTickets = 100,
+  ticketPrice = 40,
+  onCreate,
+  existingEvent = true,
+} = {}) => {
+  const event = {
+    _id: eventId,
+    name: "Galaxy Night",
+    date: "2030-08-15",
+    time: "7:30 PM",
+    location: "Moon Hall",
+    category: "Music",
+    tickets: totalTickets,
+    ticketPrice,
+    allocatedSeatCount,
+    ticketInventoryInitialized: true,
+    seatNumberSequence: allocatedSeatCount,
+  };
+  const bookings = [];
+  const userModel = {
+    async findById(id) {
+      return { _id: id, name: "Booking User", email: "user@example.com" };
+    },
+  };
+  const bookingModel = {
+    findOne(query) {
+      return makeQuery(() =>
+        bookings.find(
+          (booking) =>
+            String(booking.userId) === String(query.userId) &&
+            booking.idempotencyKey === query.idempotencyKey
+        ) || null
+      );
+    },
+    aggregate(pipeline) {
+      const result = pipeline.some((stage) => stage.$unwind)
+        ? [
+            {
+              maxSequence: Math.max(
+                0,
+                ...bookings.flatMap((booking) =>
+                  booking.attendees.map((attendee) =>
+                    Number(attendee.seatNumber?.slice(2)) || 0
+                  )
+                )
+              ),
+            },
+          ]
+        : [
+            {
+              ticketCount: bookings
+                .filter((booking) => booking.status === "Confirmed")
+                .reduce(
+                  (count, booking) => count + booking.numberOfTickets,
+                  0
+                ),
+            },
+          ];
+      return makeQuery(() => result);
+    },
+    async create(docs) {
+      const [data] = docs;
+      if (
+        bookings.some(
+          (booking) =>
+            String(booking.userId) === String(data.userId) &&
+            booking.idempotencyKey === data.idempotencyKey
+        )
+      ) {
+        const error = new Error("duplicate key");
+        error.code = 11000;
+        throw error;
+      }
+      if (onCreate) {
+        const created = await onCreate(data);
+        bookings.push(created);
+        return [created];
+      }
+      const created = {
+        ...data,
+        _id: new mongoose.Types.ObjectId(),
+      };
+      bookings.push(created);
+      return [created];
+    },
+  };
+  const eventModel = {
+    findById(id) {
+      return makeQuery(() =>
+        existingEvent && String(id) === eventId ? event : null
+      );
+    },
+    async updateOne(filter, update) {
+      if (
+        String(filter._id) !== eventId ||
+        event.ticketInventoryInitialized === true
+      ) {
+        return { matchedCount: 0 };
+      }
+      Object.assign(event, update.$set);
+      return { matchedCount: 1 };
+    },
+    findOneAndUpdate(filter, update) {
+      const requestedCount = update.$inc.allocatedSeatCount;
+      let updated = null;
+      if (
+        String(filter._id) === eventId &&
+        event.ticketInventoryInitialized === true
+      ) {
+        if (requestedCount > 0) {
+          const nextCount = event.allocatedSeatCount + requestedCount;
+          if (nextCount <= event.tickets) {
+            event.allocatedSeatCount = nextCount;
+            event.seatNumberSequence += update.$inc.seatNumberSequence;
+            updated = { ...event };
+          }
+        } else if (event.allocatedSeatCount >= Math.abs(requestedCount)) {
+          event.allocatedSeatCount += requestedCount;
+          updated = { ...event };
+        }
+      }
+      return makeQuery(() => updated);
+    },
+  };
+  let transactionTail = Promise.resolve();
+  const runTransaction = async (callback) => {
+    const previousTransaction = transactionTail;
+    let releaseTransaction;
+    transactionTail = new Promise((resolve) => {
+      releaseTransaction = resolve;
+    });
+    await previousTransaction;
+
+    const eventSnapshot = { ...event };
+    const bookingsSnapshot = [...bookings];
+    try {
+      return await callback(null);
+    } catch (error) {
+      Object.assign(event, eventSnapshot);
+      bookings.splice(0, bookings.length, ...bookingsSnapshot);
+      throw error;
+    } finally {
+      releaseTransaction();
+    }
+  };
 
   return {
-    userModel: {
-      async findById(id) {
-        return { _id: id, name: "Booking User", email: "user@example.com" };
-      },
-    },
-    bookingModel: {
-      async findOne() {
-        return null;
-      },
-      async create(data) {
-        if (onCreate) {
-          return onCreate(data);
-        }
-        return { ...data, _id: "booking-id" };
-      },
-    },
-    eventModel: {
-      findOneAndUpdate(_filter, update) {
-        seatCount += update.$inc.allocatedSeatCount;
-        return {
-          select(selection) {
-            assert.equal(selection, "+allocatedSeatCount");
-            return Promise.resolve({ allocatedSeatCount: seatCount });
-          },
-        };
-      },
-    },
+    bookingModel,
+    userModel,
+    eventModel,
+    event,
+    bookings,
+    runTransaction,
   };
 };
 
-test("persists unique seat numbers with the booking", async () => {
-  let savedBooking;
-  const dependencies = createDependencies({
-    onCreate: async (data) => {
-      savedBooking = { ...data, _id: "booking-id" };
-      return savedBooking;
-    },
-  });
-
-  const result = await createBookingData(
-    bookingBody,
+const createBooking = (dependencies, overrides = {}) =>
+  createBookingData(
+    { ...bookingBody, ...overrides },
     userId,
-    dependencies
+    {
+      ...dependencies,
+      idempotencyKey: "booking-attempt-0001",
+    }
   );
+
+test("persists unique seat numbers and uses authoritative event details and price", async () => {
+  const dependencies = createDependencies();
+  const result = await createBooking(dependencies);
 
   assert.equal(result.success, true);
-  assert.equal(result.booking, savedBooking);
+  assert.equal(result.booking.eventName, "Galaxy Night");
+  assert.equal(result.booking.ticketPrice, 40);
+  assert.equal(result.booking.totalAmount, 80);
   assert.deepEqual(
-    savedBooking.attendees.map((attendee) => attendee.seatNumber),
+    result.booking.attendees.map((attendee) => attendee.seatNumber),
     ["S-0001", "S-0002"]
   );
-  assert.equal(savedBooking.attendees[1].email, "shared@example.com");
+  assert.equal(result.booking.attendees[1].email, "shared@example.com");
+  assert.equal(result.booking.idempotencyKey, undefined);
+  assert.equal(result.booking.idempotencyPayloadHash, undefined);
 });
 
-test("continues the event seat sequence across separate bookings", async () => {
+test("continues the unique seat sequence across separate bookings", async () => {
   const dependencies = createDependencies();
   const oneTicketBody = {
     ...bookingBody,
     numberOfTickets: 1,
     attendees: [bookingBody.attendees[0]],
   };
-  const first = await createBookingData(oneTicketBody, userId, dependencies);
-  const second = await createBookingData(
-    oneTicketBody,
-    "507f1f77bcf86cd799439013",
-    dependencies
-  );
+  const first = await createBooking(dependencies, oneTicketBody);
+  const second = await createBookingData(oneTicketBody, userId, {
+    ...dependencies,
+    idempotencyKey: "booking-attempt-0002",
+  });
 
   assert.equal(first.success, true);
   assert.equal(second.success, true);
@@ -99,24 +241,93 @@ test("continues the event seat sequence across separate bookings", async () => {
 });
 
 test("does not save a booking when the event does not exist", async () => {
-  let bookingWasSaved = false;
-  const dependencies = createDependencies();
-  dependencies.eventModel.findOneAndUpdate = () => ({
-    select() {
-      return Promise.resolve(null);
-    },
-  });
-  dependencies.bookingModel.create = async () => {
-    bookingWasSaved = true;
-  };
-
-  const result = await createBookingData(
-    bookingBody,
-    userId,
-    dependencies
-  );
+  const dependencies = createDependencies({ existingEvent: false });
+  const result = await createBooking(dependencies);
 
   assert.equal(result.success, false);
-  assert.equal(result.message, "Event not found.");
-  assert.equal(bookingWasSaved, false);
+  assert.equal(result.code, "EVENT_NOT_FOUND");
+  assert.equal(dependencies.bookings.length, 0);
+});
+
+test("rejects a booking that exceeds the remaining event capacity", async () => {
+  const dependencies = createDependencies({
+    allocatedSeatCount: 19,
+    totalTickets: 20,
+  });
+  const result = await createBooking(dependencies);
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, "INSUFFICIENT_CAPACITY");
+  assert.equal(result.availableTickets, 1);
+  assert.equal(dependencies.bookings.length, 0);
+});
+
+test("atomically accepts only one competing request for the final ticket", async () => {
+  const dependencies = createDependencies({ totalTickets: 1 });
+  const oneTicketBody = {
+    ...bookingBody,
+    numberOfTickets: 1,
+    attendees: [bookingBody.attendees[0]],
+  };
+  const results = await Promise.all([
+    createBookingData(oneTicketBody, userId, {
+      ...dependencies,
+      idempotencyKey: "competing-request-0001",
+    }),
+    createBookingData(oneTicketBody, "507f1f77bcf86cd799439013", {
+      ...dependencies,
+      idempotencyKey: "competing-request-0002",
+    }),
+  ]);
+
+  assert.equal(results.filter((result) => result.success).length, 1);
+  assert.equal(
+    results.filter((result) => result.code === "INSUFFICIENT_CAPACITY").length,
+    1
+  );
+  assert.equal(dependencies.event.allocatedSeatCount, 1);
+});
+
+test("rejects missing and invalid ticket prices without allocating tickets", async () => {
+  const missingPriceDependencies = createDependencies();
+  delete missingPriceDependencies.event.ticketPrice;
+  const cases = [
+    missingPriceDependencies,
+    ...[null, "invalid", -1].map((ticketPrice) =>
+      createDependencies({ ticketPrice })
+    ),
+  ];
+
+  for (const dependencies of cases) {
+    const result = await createBooking(dependencies);
+
+    assert.equal(result.code, "TICKET_PRICE_UNAVAILABLE");
+    assert.equal(result.ticketPrice, null);
+    assert.equal(result.priceConfigured, false);
+    assert.equal(dependencies.event.allocatedSeatCount, 0);
+    assert.equal(dependencies.bookings.length, 0);
+  }
+});
+
+test("allows an explicitly configured zero-price event", async () => {
+  const dependencies = createDependencies({ ticketPrice: 0 });
+  const result = await createBooking(dependencies);
+
+  assert.equal(result.success, true);
+  assert.equal(result.booking.ticketPrice, 0);
+  assert.equal(result.booking.totalAmount, 0);
+});
+
+test("rolls back the ticket allocation when booking persistence fails", async () => {
+  const dependencies = createDependencies({
+    onCreate: async () => {
+      throw new Error("booking insert failed");
+    },
+  });
+  const result = await createBooking(dependencies);
+
+  assert.equal(result.success, false);
+  assert.equal(dependencies.event.allocatedSeatCount, 0);
+  assert.equal(dependencies.event.seatNumberSequence, 0);
+  assert.equal(dependencies.bookings.length, 0);
 });
