@@ -49,9 +49,31 @@ const eventSchema = new mongoose.Schema(
     tickets: {
       type: Number,
       required: true,
+      min: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: "Total tickets must be a whole number.",
+      },
+    },
+
+    ticketPrice: {
+      type: Number,
+      min: 0,
     },
 
     allocatedSeatCount: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+
+    ticketInventoryInitialized: {
+      type: Boolean,
+      default: false,
+      select: false,
+    },
+
+    seatNumberSequence: {
       type: Number,
       default: 0,
       select: false,

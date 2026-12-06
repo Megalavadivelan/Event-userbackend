@@ -1,10 +1,57 @@
+const mongoose = require("mongoose");
 const eventModel = require("../model/EventModel");
+const BookTicketModel = require("../model/BookTicketModel");
+const { getTicketAvailability } = require("../utils/ticketAvailability");
 const {
   filterActiveEvents,
   getIndiaDateKey,
   getUpcomingEventQuery,
   isEventActive,
 } = require("../utils/eventExpiration");
+
+const getBookingMetrics = async (eventIds) => {
+  if (eventIds.length === 0) {
+    return new Map();
+  }
+
+  const rows = await BookTicketModel.aggregate([
+    {
+      $match: {
+        eventId: { $in: eventIds },
+        status: "Confirmed",
+      },
+    },
+    {
+      $group: {
+        _id: "$eventId",
+        confirmedBookedTickets: { $sum: "$numberOfTickets" },
+        confirmedBookingRevenue: {
+          $sum: {
+            $cond: [
+              {
+                $in: [
+                  {
+                    $ifNull: ["$refundStatus", "Not Requested"],
+                  },
+                  ["Failed", "Processing", "Mock Refunded"],
+                ],
+              },
+              0,
+              { $ifNull: ["$totalAmount", 0] },
+            ],
+          },
+        },
+      },
+    },
+  ]);
+  return new Map(rows.map((row) => [String(row._id), row]));
+};
+
+const publicTicketAvailability = (event, metrics) => {
+  const availability = getTicketAvailability(event, metrics);
+  delete availability.confirmedBookingRevenue;
+  return availability;
+};
 
 // =====================================================
 // CREATE EVENT
@@ -35,8 +82,19 @@ const createEvent = async (req, res) => {
       location,
       description,
       tickets,
+      ticketPrice,
       status,
     } = req.body;
+    const hasTicketPrice = Object.prototype.hasOwnProperty.call(
+      req.body,
+      "ticketPrice"
+    );
+    const normalizedTicketPrice =
+      ticketPrice === null || ticketPrice === undefined
+        ? null
+        : typeof ticketPrice === "string" && !ticketPrice.trim()
+          ? Number.NaN
+          : Number(ticketPrice);
 
     if (
       !name ||
@@ -46,7 +104,13 @@ const createEvent = async (req, res) => {
       !location ||
       !description ||
       tickets === undefined ||
-      !status
+      !Number.isInteger(Number(tickets)) ||
+      Number(tickets) < 0 ||
+      !status ||
+      (hasTicketPrice &&
+        normalizedTicketPrice !== null &&
+        (!Number.isFinite(normalizedTicketPrice) ||
+          normalizedTicketPrice < 0))
     ) {
       return res.status(400).json({
         success: false,
@@ -60,7 +124,7 @@ const createEvent = async (req, res) => {
     )}`;
 
     // Create event
-    const newEvent = new eventModel({
+    const eventData = {
       name: name,
       organizer: organizer,
       date: date,
@@ -72,7 +136,12 @@ const createEvent = async (req, res) => {
 
       // Save image directly inside MongoDB
       image: imageData,
-    });
+    };
+    if (hasTicketPrice) {
+      eventData.ticketPrice = normalizedTicketPrice;
+    }
+
+    const newEvent = new eventModel(eventData);
 
     // Save to MongoDB
     const savedEvent = await newEvent.save();
@@ -82,7 +151,7 @@ const createEvent = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: "Event created successfully",
-      data: savedEvent,
+      data: publicTicketAvailability(savedEvent),
     });
   } catch (error) {
     console.error("CREATE EVENT ERROR:", error);
@@ -102,18 +171,33 @@ const createEvent = async (req, res) => {
 const getEvents = async (req, res) => {
   try {
     const now = new Date();
-    const events = await eventModel
+    let eventQuery = eventModel
       .find(getUpcomingEventQuery(now))
       .sort({
         createdAt: -1,
         _id: -1,
       });
+    if (typeof eventQuery.select === "function") {
+      eventQuery = eventQuery.select("+allocatedSeatCount");
+    }
 
+    const events = filterActiveEvents(await eventQuery, now);
+    const metricsByEvent = await getBookingMetrics(
+      events.map((event) => event._id)
+    );
     res.set("Cache-Control", "no-store");
     return res.status(200).json({
       success: true,
       message: "Events fetched successfully",
-      data: filterActiveEvents(events, now),
+      data: events.map((event) =>
+        publicTicketAvailability(
+          event,
+          metricsByEvent.get(String(event._id)) || {
+            confirmedBookedTickets: 0,
+            confirmedBookingRevenue: 0,
+          }
+        )
+      ),
     });
   } catch (error) {
     console.error("GET EVENTS ERROR:", error);
@@ -134,7 +218,11 @@ const getSingleEvent = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const event = await eventModel.findById(id);
+    let eventQuery = eventModel.findById(id);
+    if (typeof eventQuery.select === "function") {
+      eventQuery = eventQuery.select("+allocatedSeatCount");
+    }
+    const event = await eventQuery;
 
     if (!isEventActive(event)) {
       res.set("Cache-Control", "no-store");
@@ -148,7 +236,13 @@ const getSingleEvent = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",
-      data: event,
+      data: publicTicketAvailability(
+        event,
+        (await getBookingMetrics([event._id])).get(String(event._id)) || {
+          confirmedBookedTickets: 0,
+          confirmedBookingRevenue: 0,
+        }
+      ),
     });
   } catch (error) {
     console.error("GET SINGLE EVENT ERROR:", error);
@@ -157,6 +251,49 @@ const getSingleEvent = async (req, res) => {
       success: false,
       message: "Failed to get event",
       error: error.message,
+    });
+  }
+};
+
+const getEventAvailability = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid event ID.",
+      });
+    }
+
+    let eventQuery = eventModel.findById(req.params.id);
+    if (typeof eventQuery.select === "function") {
+      eventQuery = eventQuery.select(
+        "+allocatedSeatCount +ticketInventoryInitialized +seatNumberSequence"
+      );
+    }
+    const event = await eventQuery;
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found.",
+      });
+    }
+
+    const metrics = (
+      await getBookingMetrics([event._id])
+    ).get(String(event._id)) || {
+      confirmedBookedTickets: 0,
+      confirmedBookingRevenue: 0,
+    };
+    res.set("Cache-Control", "no-store");
+    return res.status(200).json({
+      success: true,
+      data: getTicketAvailability(event, metrics),
+    });
+  } catch (error) {
+    console.error("GET EVENT AVAILABILITY ERROR:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to get event availability.",
     });
   }
 };
@@ -176,7 +313,11 @@ const updateEvent = async (req, res) => {
     console.log("FILE:", req.file);
     console.log("=================================");
 
-    const existingEvent = await eventModel.findById(id);
+    let existingEventQuery = eventModel.findById(id);
+    if (typeof existingEventQuery.select === "function") {
+      existingEventQuery = existingEventQuery.select("+allocatedSeatCount");
+    }
+    const existingEvent = await existingEventQuery;
 
     if (!existingEvent) {
       return res.status(404).json({
@@ -211,7 +352,48 @@ const updateEvent = async (req, res) => {
     }
 
     if (req.body.tickets !== undefined) {
-      existingEvent.tickets = Number(req.body.tickets);
+      const tickets = Number(req.body.tickets);
+      if (!Number.isInteger(tickets) || tickets < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Total tickets must be a non-negative whole number.",
+        });
+      }
+
+      const metrics = (
+        await getBookingMetrics([existingEvent._id])
+      ).get(String(existingEvent._id));
+      const confirmedBookedTickets =
+        metrics?.confirmedBookedTickets || 0;
+      if (tickets < confirmedBookedTickets) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "Total tickets cannot be lower than the number of confirmed tickets.",
+          confirmedBookedTickets,
+        });
+      }
+      existingEvent.tickets = tickets;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "ticketPrice")) {
+      const input = req.body.ticketPrice;
+      const ticketPrice =
+        input === null
+          ? null
+          : typeof input === "string" && !input.trim()
+            ? Number.NaN
+            : Number(input);
+      if (
+        ticketPrice !== null &&
+        (!Number.isFinite(ticketPrice) || ticketPrice < 0)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Ticket price must be a non-negative number.",
+        });
+      }
+      existingEvent.ticketPrice = ticketPrice;
     }
 
     if (req.body.status !== undefined) {
@@ -235,7 +417,12 @@ const updateEvent = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event updated successfully",
-      data: updatedEvent,
+      data: publicTicketAvailability(
+        updatedEvent,
+        (await getBookingMetrics([updatedEvent._id])).get(
+          String(updatedEvent._id)
+        )
+      ),
     });
   } catch (error) {
     console.error("UPDATE EVENT ERROR:", error);
@@ -290,6 +477,7 @@ module.exports = {
   createEvent,
   getEvents,
   getSingleEvent,
+  getEventAvailability,
   updateEvent,
   deleteEvent,
   getIndiaDateKey,

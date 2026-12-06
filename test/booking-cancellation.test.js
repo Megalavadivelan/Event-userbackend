@@ -35,50 +35,127 @@ const event = {
 
 const makeModels = (initialBooking = booking, eventRecord = event) => {
   const storedBooking = { ...initialBooking };
-  const bookingModel = {
-    async findOne(query) {
-      if (
-        String(query._id) !== String(storedBooking._id) ||
-        (query.userId &&
-          String(query.userId) !== String(storedBooking.userId))
-      ) {
-        return null;
-      }
-      return storedBooking;
+  const storedEvent = {
+    _id: eventId,
+    ...eventRecord,
+    tickets: 20,
+    allocatedSeatCount: 2,
+    ticketInventoryInitialized: true,
+    seatNumberSequence: 2,
+  };
+  const makeQuery = (getValue) => ({
+    select() {
+      return this;
     },
-    async findOneAndUpdate(query, update) {
-      if (
-        storedBooking.status !== query.status ||
-        String(query._id) !== String(storedBooking._id) ||
-        (query.userId &&
-          String(query.userId) !== String(storedBooking.userId))
-      ) {
-        return null;
-      }
-      Object.assign(storedBooking, update.$set);
-      return storedBooking;
+    session() {
+      return this;
+    },
+    lean() {
+      return this;
+    },
+    then(resolve, reject) {
+      return Promise.resolve().then(getValue).then(resolve, reject);
+    },
+  });
+  const bookingModel = {
+    findOne(query) {
+      return makeQuery(() => {
+        if (
+          String(query._id) !== String(storedBooking._id) ||
+          (query.userId &&
+            String(query.userId) !== String(storedBooking.userId))
+        ) {
+          return null;
+        }
+        return storedBooking;
+      });
+    },
+    findOneAndUpdate(query, update) {
+      return makeQuery(() => {
+        const isClaim = query.cancellationProcessing?.$ne === true;
+        const matchesProcessing = isClaim
+          ? storedBooking.cancellationProcessing !== true
+          : query.cancellationProcessing !== true ||
+            storedBooking.cancellationProcessing === true;
+        if (
+          storedBooking.status !== query.status ||
+          !matchesProcessing ||
+          String(query._id) !== String(storedBooking._id) ||
+          (query.userId &&
+            String(query.userId) !== String(storedBooking.userId))
+        ) {
+          return null;
+        }
+        Object.assign(storedBooking, update.$set);
+        return storedBooking;
+      });
+    },
+    aggregate(pipeline) {
+      const result = pipeline.some((stage) => stage.$unwind)
+        ? [{ maxSequence: 2 }]
+        : [
+            {
+              ticketCount:
+                storedBooking.status === "Confirmed"
+                  ? storedBooking.numberOfTickets
+                  : 0,
+            },
+          ];
+      return makeQuery(() => result);
     },
     async updateOne(query, update) {
-      if (String(query._id) === String(storedBooking._id)) {
-        Object.assign(storedBooking, update.$set);
+      if (
+        String(query._id) !== String(storedBooking._id) ||
+        (query.status && storedBooking.status !== query.status) ||
+        (query.userId &&
+          String(query.userId) !== String(storedBooking.userId))
+      ) {
+        return { matchedCount: 0 };
       }
+      if (
+        query.cancellationProcessing === true &&
+        storedBooking.cancellationProcessing !== true
+      ) {
+        return { matchedCount: 0 };
+      }
+      Object.assign(storedBooking, update.$set);
       return { matchedCount: 1 };
     },
   };
   const eventModel = {
     findById(id) {
       assert.equal(String(id), String(eventId));
-      return {
-        select() {
-          return {
-            lean: async () => eventRecord,
-          };
-        },
-      };
+      return makeQuery(() => storedEvent);
+    },
+    async updateOne(filter, update) {
+      if (storedEvent.ticketInventoryInitialized === true) {
+        return { matchedCount: 0 };
+      }
+      Object.assign(storedEvent, update.$set);
+      return { matchedCount: 1 };
+    },
+    findOneAndUpdate(filter, update) {
+      return makeQuery(() => {
+        const decrement = update.$inc.allocatedSeatCount;
+        if (
+          String(filter._id) !== String(eventId) ||
+          storedEvent.allocatedSeatCount < Math.abs(decrement)
+        ) {
+          return null;
+        }
+        storedEvent.allocatedSeatCount += decrement;
+        return storedEvent;
+      });
     },
   };
 
-  return { bookingModel, eventModel, storedBooking };
+  return {
+    bookingModel,
+    eventModel,
+    storedBooking,
+    storedEvent,
+    runTransaction: async (callback) => callback(null),
+  };
 };
 
 const makeResponse = () => ({
@@ -110,6 +187,7 @@ test("cancels the owned booking, records a mock refund, and preserves booking de
     `MOCK-REFUND-${bookingId}`
   );
   assert.equal(models.storedBooking.eventId, eventId);
+  assert.equal(models.storedEvent.allocatedSeatCount, 0);
   assert.deepEqual(
     models.storedBooking.attendees.map((attendee) => attendee.seatNumber),
     ["S-0001", "S-0002"]
@@ -185,6 +263,34 @@ test("returns already cancelled on repeat requests without repeating the refund"
   assert.equal(first.success, true);
   assert.equal(second.code, "BOOKING_ALREADY_CANCELLED");
   assert.equal(refundCalls, 1);
+  assert.equal(models.storedEvent.allocatedSeatCount, 0);
+});
+
+test("concurrent cancellation requests only refund and release inventory once", async () => {
+  const models = makeModels();
+  let refundCalls = 0;
+  const options = {
+    ...models,
+    now: () => new Date("2099-11-20T06:00:00.000Z"),
+    refundProcessor: async () => {
+      refundCalls += 1;
+      return {
+        success: true,
+        status: "Mock Refunded",
+        amount: 1200,
+        referenceId: `MOCK-REFUND-${bookingId}`,
+      };
+    },
+  };
+
+  const results = await Promise.all([
+    cancelBookingData(bookingId, userId, false, options),
+    cancelBookingData(bookingId, userId, false, options),
+  ]);
+
+  assert.equal(results.filter((result) => result.success).length, 1);
+  assert.equal(refundCalls, 1);
+  assert.equal(models.storedEvent.allocatedSeatCount, 0);
 });
 
 test("does not cancel a booking owned by another user", async () => {

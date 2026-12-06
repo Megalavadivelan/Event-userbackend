@@ -366,6 +366,18 @@ test("cancels only the authenticated user's booking and checks the event date", 
   let bookingQuery;
   let updateQuery;
   const savedBooking = { ...booking };
+  const eventForCancellation = {
+    ...event,
+    tickets: 20,
+    allocatedSeatCount: 1,
+    ticketInventoryInitialized: true,
+    seatNumberSequence: 1,
+  };
+  const cancellationEventModel = queryEventModel(eventForCancellation);
+  cancellationEventModel.findOneAndUpdate = async () => ({
+    ...eventForCancellation,
+    allocatedSeatCount: 0,
+  });
   const result = await cancelBookingData(
     bookingId,
     userId,
@@ -382,13 +394,19 @@ test("cancels only the authenticated user's booking and checks the event date", 
           return savedBooking;
         },
       },
-      eventModel: queryEventModel(event),
+      eventModel: cancellationEventModel,
       now: () => new Date("2099-11-20T00:00:00.000Z"),
+      runTransaction: async (callback) => callback(null),
     }
   );
 
   assert.deepEqual(bookingQuery, { _id: bookingId, userId });
-  assert.deepEqual(updateQuery, { _id: bookingId, userId, status: "Confirmed" });
+  assert.deepEqual(updateQuery, {
+    _id: bookingId,
+    userId,
+    status: "Confirmed",
+    cancellationProcessing: true,
+  });
   assert.equal(savedBooking.status, "Cancelled");
   assert.equal(savedBooking.refundStatus, "Not Applicable");
   assert.equal(savedBooking.cancellationDate.toISOString(), "2099-11-20T00:00:00.000Z");

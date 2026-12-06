@@ -119,14 +119,38 @@ const createResendConfirmationHandler = (
 const resendBookingConfirmation = createResendConfirmationHandler();
 
 // CREATE BOOKING
-const createBooking = async (req, res) => {
+const createBookingHandler = (createData = createBookingData) =>
+  async (req, res) => {
   try {
-    const result = await createBookingData(
+    const idempotencyKey =
+      typeof req.get === "function"
+        ? req.get("Idempotency-Key")
+        : req.headers?.["idempotency-key"];
+    const result = await createData(
       req.body,
-      req.userId
+      req.userId,
+      { idempotencyKey }
     );
 
-    return res.status(result.success ? 201 : 400).json(result);
+    const statusCode = result.success
+      ? result.idempotentReplay
+        ? 200
+        : 201
+      : [
+            "TICKET_PRICE_UNAVAILABLE",
+            "EVENT_CAPACITY_UNAVAILABLE",
+          ].includes(result.code)
+        ? 422
+        : ["INSUFFICIENT_CAPACITY", "IDEMPOTENCY_KEY_REUSED"].includes(
+              result.code
+            )
+          ? 409
+          : ["EVENT_NOT_FOUND", "USER_NOT_FOUND"].includes(result.code)
+            ? 404
+            : result.code === "TRANSACTION_UNAVAILABLE"
+              ? 503
+              : 400;
+    return res.status(statusCode).json(result);
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -134,6 +158,8 @@ const createBooking = async (req, res) => {
     });
   }
 };
+
+const createBooking = createBookingHandler();
 
 // GET ALL BOOKINGS - ADMIN
 const getBookings = async (req, res) => {
@@ -220,6 +246,7 @@ const createCancelBookingHandler = (
                       "BOOKING_NOT_CANCELLABLE",
                       "CANCELLATION_CONFLICT",
                       "CANCELLATION_DEADLINE_PASSED",
+                      "CANCELLATION_IN_PROGRESS",
                       "EVENT_ALREADY_STARTED",
                       "EVENT_COMPLETED",
                     ].includes(result.code)
@@ -289,6 +316,7 @@ const cancelBooking = createCancelBookingHandler();
 
 module.exports = {
   createBooking,
+  createBookingHandler,
   getBookings,
   getIndividualBooking,
   getUserBookings,

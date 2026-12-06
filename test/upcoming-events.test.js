@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const eventModel = require("../src/model/EventModel");
+const BookTicketModel = require("../src/model/BookTicketModel");
 const {
   getEvents,
   getIndiaDateKey,
@@ -70,8 +71,10 @@ test("returns only valid today and future events, newest created first", async (
   ];
 
   const originalFind = eventModel.find;
+  const originalAggregate = BookTicketModel.aggregate;
   let capturedFilter;
   let capturedSort;
+  BookTicketModel.aggregate = () => Promise.resolve([]);
   eventModel.find = (filter) => {
     capturedFilter = filter;
     return {
@@ -121,6 +124,7 @@ test("returns only valid today and future events, newest created first", async (
     assert.deepEqual(capturedSort, { createdAt: -1, _id: -1 });
   } finally {
     eventModel.find = originalFind;
+    BookTicketModel.aggregate = originalAggregate;
   }
 });
 
