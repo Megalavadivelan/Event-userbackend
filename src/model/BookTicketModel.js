@@ -176,6 +176,45 @@ const BookTicketSchema = new mongoose.Schema(
 
       default: "Confirmed",
     },
+
+    cancellationDate: {
+      type: Date,
+      default: null,
+    },
+
+    refundStatus: {
+      type: String,
+      enum: [
+        "Not Requested",
+        "Mock Refunded",
+        "Not Applicable",
+        "Failed",
+      ],
+      default: "Not Requested",
+    },
+
+    refundAmount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    refundReferenceId: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    cancellationEmailStatus: {
+      type: String,
+      enum: ["Not Sent", "Sent", "Failed"],
+      default: "Not Sent",
+    },
+
+    cancellationEmailSentAt: {
+      type: Date,
+      default: null,
+    },
   },
 
   {
