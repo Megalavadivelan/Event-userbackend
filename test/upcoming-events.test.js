@@ -1,7 +1,15 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const eventModel = require("../src/model/EventModel");
-const { getEvents, getIndiaDateKey } = require("../src/controller/EventController");
+const {
+  getEvents,
+  getIndiaDateKey,
+  getSingleEvent,
+} = require("../src/controller/EventController");
+const {
+  filterActiveEvents,
+  isEventActive,
+} = require("../src/utils/eventExpiration");
 
 const addDays = (date, days) => {
   const value = new Date(`${date}T00:00:00.000Z`);
@@ -24,6 +32,23 @@ test("uses IST calendar-day boundaries for the upcoming date key", () => {
     getIndiaDateKey(new Date("2026-01-01T18:30:00.000Z")),
     "2026-01-02"
   );
+});
+
+test("keeps all events through the end of their IST calendar date", () => {
+  const now = new Date("2026-12-04T06:00:00.000Z");
+  const records = [
+    { _id: "yesterday", date: "2026-12-03", time: "23:59" },
+    { _id: "today-started", date: "2026-12-04", time: "09:00" },
+    { _id: "tomorrow", date: "2026-12-05", time: "10:00" },
+    { _id: "future", date: "2026-12-10", time: "10:00" },
+    { _id: "invalid", date: "2026-02-30" },
+  ];
+
+  assert.deepEqual(
+    filterActiveEvents(records, now).map((event) => event._id),
+    ["today-started", "tomorrow", "future"]
+  );
+  assert.equal(isEventActive(records[1], now), true);
 });
 
 test("returns only valid today and future events, newest created first", async () => {
@@ -69,6 +94,9 @@ test("returns only valid today and future events, newest created first", async (
     const response = {
       statusCode: undefined,
       body: undefined,
+      set() {
+        return this;
+      },
       status(code) {
         this.statusCode = code;
         return this;
@@ -93,5 +121,39 @@ test("returns only valid today and future events, newest created first", async (
     assert.deepEqual(capturedSort, { createdAt: -1, _id: -1 });
   } finally {
     eventModel.find = originalFind;
+  }
+});
+
+test("does not return an expired event from the public event details API", async () => {
+  const originalFindById = eventModel.findById;
+  const response = {
+    statusCode: undefined,
+    body: undefined,
+    set() {
+      return this;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  eventModel.findById = async () => ({
+    _id: "expired-event",
+    date: addDays(getIndiaDateKey(), -1),
+    time: "23:59",
+    status: "Upcoming",
+  });
+
+  try {
+    await getSingleEvent({ params: { id: "expired-event" } }, response);
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.body.success, false);
+  } finally {
+    eventModel.findById = originalFindById;
   }
 });

@@ -1,46 +1,10 @@
 const eventModel = require("../model/EventModel");
-
-const EVENT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-const getIndiaDateKey = (date = new Date()) => {
-  const dateParts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const parts = Object.fromEntries(
-    dateParts
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value])
-  );
-
-  return `${parts.year}-${parts.month}-${parts.day}`;
-};
-
-const isValidEventDate = (value) => {
-  if (typeof value !== "string" || !EVENT_DATE_PATTERN.test(value)) {
-    return false;
-  }
-
-  const parsedDate = new Date(`${value}T00:00:00.000Z`);
-  return (
-    Number.isFinite(parsedDate.getTime()) &&
-    parsedDate.toISOString().slice(0, 10) === value
-  );
-};
-
-const isCompletedStatus = (value) => {
-  const status = typeof value === "string"
-    ? value.trim().toLowerCase()
-    : "";
-
-  return (
-    status === "completed" ||
-    status === "complete" ||
-    status === "ended"
-  );
-};
+const {
+  filterActiveEvents,
+  getIndiaDateKey,
+  getUpcomingEventQuery,
+  isEventActive,
+} = require("../utils/eventExpiration");
 
 // =====================================================
 // CREATE EVENT
@@ -137,29 +101,19 @@ const createEvent = async (req, res) => {
 
 const getEvents = async (req, res) => {
   try {
-    const today = getIndiaDateKey();
+    const now = new Date();
     const events = await eventModel
-      .find({
-        date: {
-          $gte: today,
-          $regex: EVENT_DATE_PATTERN,
-        },
-        status: { $ne: "Completed" },
-      })
+      .find(getUpcomingEventQuery(now))
       .sort({
         createdAt: -1,
         _id: -1,
       });
 
+    res.set("Cache-Control", "no-store");
     return res.status(200).json({
       success: true,
       message: "Events fetched successfully",
-      data: events.filter(
-        (event) =>
-          !isCompletedStatus(event.status) &&
-          isValidEventDate(event.date) &&
-          event.date >= today
-      ),
+      data: filterActiveEvents(events, now),
     });
   } catch (error) {
     console.error("GET EVENTS ERROR:", error);
@@ -182,13 +136,15 @@ const getSingleEvent = async (req, res) => {
 
     const event = await eventModel.findById(id);
 
-    if (!event) {
+    if (!isEventActive(event)) {
+      res.set("Cache-Control", "no-store");
       return res.status(404).json({
         success: false,
         message: "Event not found",
       });
     }
 
+    res.set("Cache-Control", "no-store");
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",

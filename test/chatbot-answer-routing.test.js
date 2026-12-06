@@ -67,6 +67,44 @@ test("answers common next-event questions with the nearest upcoming event", asyn
   }
 });
 
+test("event search excludes past dates but keeps today after its start time", async () => {
+  const service = createService(
+    [
+      {
+        ...events[0],
+        _id: "expired",
+        name: "Expired Conference",
+        date: "2026-12-03",
+      },
+      {
+        ...events[0],
+        _id: "today",
+        name: "Today Workshop",
+        date: "2026-12-04",
+        time: "09:00",
+      },
+      {
+        ...events[1],
+        _id: "future",
+        name: "Future Workshop",
+        date: "2026-12-10",
+      },
+    ],
+    { now: () => new Date("2026-12-04T06:00:00.000Z") }
+  );
+
+  const result = await service.ask({
+    message: "show all events",
+    timeZone: "Asia/Kolkata",
+  });
+
+  assert.deepEqual(
+    result.events.map((event) => event._id),
+    ["today", "future"]
+  );
+  assert.doesNotMatch(result.answer, /Expired Conference/);
+});
+
 test("does not describe event duration as time remaining", async () => {
   let providerRequest;
   const service = createService(events, {

@@ -1,5 +1,6 @@
 const EventModel = require("../model/EventModel");
 const BookTicketModel = require("../model/BookTicketModel");
+const { filterActiveEvents } = require("../utils/eventExpiration");
 const {
   appendClosingGreeting,
   getCancellationPhase,
@@ -202,11 +203,7 @@ function normalizeEvent(event, now, timeZone) {
   let status = recordedStatus || "Upcoming";
   const startDate = start ? getLocalDate(start.getTime(), timeZone) : "";
   const currentDate = getLocalDate(now.getTime(), timeZone);
-  const hasElapsed =
-    start &&
-    start.getTime() <= now.getTime() &&
-    (Boolean(getTimeParts(event.time || event.eventTime)) ||
-      startDate < currentDate);
+  const hasElapsed = start && startDate < currentDate;
 
   if (
     (!recordedStatus || recordedStatus === "Upcoming") &&
@@ -267,10 +264,13 @@ function createChatbotService({
         )
         .lean();
       const currentTime = now();
-      const events = eventDocuments.map((event) =>
+      const cancellationPhase = getCancellationPhase(message, history);
+      const normalizedEvents = eventDocuments.map((event) =>
         normalizeEvent(event, currentTime, timeZone)
       );
-      const cancellationPhase = getCancellationPhase(message, history);
+      const events = cancellationPhase
+        ? normalizedEvents
+        : filterActiveEvents(normalizedEvents, currentTime);
       let bookings = [];
       if (
         userId &&

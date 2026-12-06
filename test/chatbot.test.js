@@ -203,7 +203,7 @@ test("uses Gemini to explain verified event descriptions without inventing atten
   assert.deepEqual(result.events, []);
 });
 
-test("marks an elapsed upcoming event as completed", async () => {
+test("excludes elapsed events from user-facing event results", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([
       {
@@ -212,16 +212,7 @@ test("marks an elapsed upcoming event as completed", async () => {
         status: "Upcoming",
       },
     ]),
-    apiKey: "test-key",
     now: () => new Date("2026-01-01T00:00:00.000Z"),
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({
-        candidates: [
-          { content: { parts: [{ text: "This event has completed." }] } },
-        ],
-      }),
-    }),
   });
 
   const result = await service.ask({
@@ -229,8 +220,8 @@ test("marks an elapsed upcoming event as completed", async () => {
     timeZone: "UTC",
   });
 
-  assert.equal(result.events[0].status, "Completed");
-  assert.equal(result.events[0].countdown, "");
+  assert.deepEqual(result.events, []);
+  assert.match(result.answer, /couldn't find any events/i);
 });
 
 test("parses event countdowns in the visitor's time zone", () => {
@@ -759,6 +750,7 @@ test("answers verified Eventora help and contact questions without Gemini", asyn
 test("returns a configuration error when the backend key is missing", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([futureTechnologyEvent]),
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
     apiKey: "",
   });
 
@@ -779,6 +771,7 @@ test("reads Gemini configuration at request time", async () => {
   delete process.env.GEMINI_MODEL;
   const service = createChatbotService({
     eventModel: createEventModel([futureTechnologyEvent]),
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
     fetchImpl: async (url, options) => {
       requests.push({
         url,
@@ -835,6 +828,7 @@ test("does not return raw provider error details to the client", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
     fetchImpl: async () => ({
       ok: false,
       status: 401,
@@ -869,6 +863,7 @@ test("maps invalid Gemini keys and exhausted quota to safe service errors", asyn
     const service = createChatbotService({
       eventModel: createEventModel([futureTechnologyEvent]),
       apiKey: "test-key",
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
       fetchImpl: async () => ({
         ok: false,
         status,
@@ -893,6 +888,7 @@ test("reports provider outages as service unavailable without exposing response 
   const service = createChatbotService({
     eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
     fetchImpl: async () => ({
       ok: false,
       status: 503,
@@ -920,6 +916,7 @@ test("maps provider connection failures to a safe gateway error", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
     fetchImpl: async () => {
       throw new Error("private connection details");
     },
@@ -939,6 +936,7 @@ test("maps Gemini request timeouts to a gateway timeout", async () => {
   const service = createChatbotService({
     eventModel: createEventModel([futureTechnologyEvent]),
     apiKey: "test-key",
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
     fetchImpl: async () => {
       const error = new Error("request timed out");
       error.name = "TimeoutError";
