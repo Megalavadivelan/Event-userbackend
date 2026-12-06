@@ -30,6 +30,18 @@ const isValidEventDate = (value) => {
   );
 };
 
+const isCompletedStatus = (value) => {
+  const status = typeof value === "string"
+    ? value.trim().toLowerCase()
+    : "";
+
+  return (
+    status === "completed" ||
+    status === "complete" ||
+    status === "ended"
+  );
+};
+
 // =====================================================
 // CREATE EVENT
 // =====================================================
@@ -132,6 +144,7 @@ const getEvents = async (req, res) => {
           $gte: today,
           $regex: EVENT_DATE_PATTERN,
         },
+        status: { $ne: "Completed" },
       })
       .sort({
         createdAt: -1,
@@ -142,7 +155,10 @@ const getEvents = async (req, res) => {
       success: true,
       message: "Events fetched successfully",
       data: events.filter(
-        (event) => isValidEventDate(event.date) && event.date >= today
+        (event) =>
+          !isCompletedStatus(event.status) &&
+          isValidEventDate(event.date) &&
+          event.date >= today
       ),
     });
   } catch (error) {

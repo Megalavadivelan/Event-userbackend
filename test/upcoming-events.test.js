@@ -31,6 +31,10 @@ test("returns only valid today and future events, newest created first", async (
   const events = [
     createEvent("future-old", addDays(today, 7), "2026-01-02T00:00:00.000Z"),
     createEvent("today", today, "2026-01-03T00:00:00.000Z"),
+    {
+      ...createEvent("completed", addDays(today, 5), "2026-01-10T00:00:00.000Z"),
+      status: "Completed",
+    },
     createEvent("past", addDays(today, -1), "2026-01-07T00:00:00.000Z"),
     createEvent("future-new", addDays(today, 1), "2026-01-05T00:00:00.000Z"),
     createEvent("tie-a", addDays(today, 2), "2026-01-04T00:00:00.000Z"),
@@ -85,6 +89,7 @@ test("returns only valid today and future events, newest created first", async (
     );
     assert.equal(capturedFilter.date.$gte, today);
     assert.equal(capturedFilter.date.$regex.test(addDays(today, 1)), true);
+    assert.deepEqual(capturedFilter.status, { $ne: "Completed" });
     assert.deepEqual(capturedSort, { createdAt: -1, _id: -1 });
   } finally {
     eventModel.find = originalFind;
