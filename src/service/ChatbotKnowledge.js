@@ -566,7 +566,10 @@ function getEventIntent(message) {
     return "comparison";
   }
   if (
-    /\bwhich event\b.*\b(first|earliest|soonest)\b|\bwhich one\b.*\b(first|earliest|soonest)\b|\bwhich happens first\b/.test(
+    /\bwhich event\b.*\b(first|earliest|soonest|next)\b|\bwhich one\b.*\b(first|earliest|soonest)\b|\bwhich happens first\b/.test(
+      normalized
+    ) ||
+    /\b(?:next|upcoming|nearest|soonest)\s+(?:scheduled\s+)?event\b|\bwhat event happens next\b|\bwhat(?:'s| is)\s+(?:happening|coming)\s+next\b|\bwhich event (?:is )?next\b|அடுத்த\s+நிகழ்ச்சி|அடுத்த\s+நிகழ்வு/.test(
       normalized
     )
   ) {
@@ -598,7 +601,7 @@ function getEventIntent(message) {
     return "weekday";
   }
   if (
-    /\bhow many days\b|\bdays left\b|\bdays until\b|\bhow long\b|\bhow soon\b|\bhow much time\b|\btime left\b|\bcountdown\b|\b(evlo|ethana|eththanai) naal\b|\bnaal.*irukku\b|நாள்.*மீதம்/.test(
+    /\bhow many days\b.*\b(left|until|remaining)\b|\bdays (left|until|remaining)\b|\bhow long (until|before|left|remaining)\b|\bhow much time\b.*\b(left|until|remaining|before)\b|\bhow soon\b|\btime (left|remaining)\b|\bcountdown\b|\b(evlo|ethana|eththanai) naal\b|\bnaal.*irukku\b|நாள்.*மீதம்/.test(
       normalized
     )
   ) {

@@ -22,7 +22,7 @@ router.post(
 );
 
 // =====================================================
-// GET ALL EVENTS - PUBLIC
+// GET UPCOMING EVENTS - PUBLIC
 // =====================================================
 
 router.get(

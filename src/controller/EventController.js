@@ -1,5 +1,35 @@
 const eventModel = require("../model/EventModel");
 
+const EVENT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+const getIndiaDateKey = (date = new Date()) => {
+  const dateParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const parts = Object.fromEntries(
+    dateParts
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, part.value])
+  );
+
+  return `${parts.year}-${parts.month}-${parts.day}`;
+};
+
+const isValidEventDate = (value) => {
+  if (typeof value !== "string" || !EVENT_DATE_PATTERN.test(value)) {
+    return false;
+  }
+
+  const parsedDate = new Date(`${value}T00:00:00.000Z`);
+  return (
+    Number.isFinite(parsedDate.getTime()) &&
+    parsedDate.toISOString().slice(0, 10) === value
+  );
+};
+
 // =====================================================
 // CREATE EVENT
 // =====================================================
@@ -90,21 +120,30 @@ const createEvent = async (req, res) => {
 };
 
 // =====================================================
-// GET ALL EVENTS
+// GET UPCOMING EVENTS
 // =====================================================
 
 const getEvents = async (req, res) => {
   try {
+    const today = getIndiaDateKey();
     const events = await eventModel
-      .find()
+      .find({
+        date: {
+          $gte: today,
+          $regex: EVENT_DATE_PATTERN,
+        },
+      })
       .sort({
         createdAt: -1,
+        _id: -1,
       });
 
     return res.status(200).json({
       success: true,
       message: "Events fetched successfully",
-      data: events,
+      data: events.filter(
+        (event) => isValidEventDate(event.date) && event.date >= today
+      ),
     });
   } catch (error) {
     console.error("GET EVENTS ERROR:", error);
@@ -281,4 +320,5 @@ module.exports = {
   getSingleEvent,
   updateEvent,
   deleteEvent,
+  getIndiaDateKey,
 };

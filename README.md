@@ -8,10 +8,12 @@ matched and filtered deterministically. Event-name lookups are case-insensitive
 and preserve the database's original casing in answers; individual facts and
 verified Eventora help answers are returned without asking Gemini to infer
 database values.
-Event-name matching rejects weak single-word overlaps, tolerates a one-character
+event-name matching rejects weak single-word overlaps, tolerates a one-character
 typo, and asks for clarification when top matches are ambiguous. Date, weekday,
 today/tomorrow, countdown, comparison, and earliest-event answers are calculated
-from the selected MongoDB records. Gemini receives only the single matched
+from the selected MongoDB records. General “next event” questions select the
+nearest upcoming event, while event-duration questions are not mistaken for
+countdowns. Gemini receives only the single matched
 event when a natural-language explanation is needed, with instructions not to
 invent details. Assistant answers end with one rotating, language-aware closing
 greeting. The response remains `{ success, answer, events }`.
