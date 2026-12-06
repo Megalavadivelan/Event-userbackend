@@ -229,6 +229,13 @@ function normalizeEvent(event, now, timeZone) {
     time: String(event.time || event.eventTime || ""),
     venue: String(event.venue || event.location || event.eventLocation || ""),
     location: String(event.location || event.eventLocation || event.venue || ""),
+    organizer: String(event.organizer || event.organizerName || ""),
+    ticketPrice:
+      event.ticketPrice !== undefined
+        ? event.ticketPrice
+        : event.tickets !== undefined
+          ? event.tickets
+          : "",
     description,
     status,
     startsAt: start ? start.toISOString() : null,
@@ -256,7 +263,7 @@ function createChatbotService({
       const eventDocuments = await eventModel
         .find({})
         .select(
-          "name eventName category eventCategory eventType date eventDate time eventTime venue location eventLocation description eventDescription status"
+          "name eventName organizer organizerName category eventCategory eventType date eventDate time eventTime venue location eventLocation description eventDescription ticketPrice tickets status"
         )
         .lean();
       const currentTime = now();

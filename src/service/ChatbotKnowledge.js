@@ -825,6 +825,53 @@ function getCancellationDate(event, timeZone, tamil) {
   }).format(new Date(event.startsAt));
 }
 
+function getCancellationAvailability(event, now, timeZone) {
+  if (!event?.startsAt) {
+    return { available: false, reason: "date-unavailable" };
+  }
+
+  const toDateKey = (date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(date)
+      .filter((part) => part.type !== "literal")
+      .map((part) => part.value)
+      .join("-");
+
+  const eventDateKey = toDateKey(new Date(event.startsAt));
+  const [year, month, day] = eventDateKey.split("-").map(Number);
+  const deadline = new Date(Date.UTC(year, month - 1, day - 5));
+  const deadlineKey = `${deadline.getUTCFullYear()}-${String(
+    deadline.getUTCMonth() + 1
+  ).padStart(2, "0")}-${String(deadline.getUTCDate()).padStart(2, "0")}`;
+  const todayKey = toDateKey(now instanceof Date ? now : new Date(now));
+  const deadlineDate = new Date(`${deadlineKey}T00:00:00.000Z`);
+  const todayDate = new Date(`${todayKey}T00:00:00.000Z`);
+
+  return {
+    available: todayKey <= deadlineKey,
+    deadlineKey,
+    remainingDays: Math.max(
+      0,
+      Math.round((deadlineDate.getTime() - todayDate.getTime()) / 86400000)
+    ),
+  };
+}
+
+function formatDateKey(dateKey, tamil = false) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Intl.DateTimeFormat(tamil ? "ta-IN" : "en-IN", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
 function resolveCancellationResponse({
   message,
   history,
@@ -909,6 +956,21 @@ function resolveCancellationResponse({
         answer: tamil
           ? `${selected.event.name} நிகழ்ச்சி நிறைவடைந்துள்ளது; booking-ஐ ரத்து செய்ய முடியாது.`
           : `${selected.event.name} has already taken place, so the booking can't be cancelled.`,
+        events: [],
+      };
+    }
+
+    const availability = getCancellationAvailability(
+      selected.event,
+      now,
+      timeZone
+    );
+    if (!availability.available) {
+      const deadline = formatDateKey(availability.deadlineKey, tamil);
+      return {
+        answer: tamil
+          ? `மன்னிக்கவும்! ${deadline}-க்கான cancellation deadline கடந்துவிட்டதால் ${selected.event.name} booking-ஐ இனி ரத்து செய்ய முடியாது. நிகழ்ச்சிக்கு குறைந்தது 5 நாட்கள் முன்பாக ரத்து செய்ய வேண்டும்.`
+          : `Sorry! Cancellation is no longer available for ${selected.event.name} because the cancellation deadline (${deadline}) has passed. Bookings must be cancelled at least 5 days before the event date.`,
         events: [],
       };
     }
@@ -1013,10 +1075,26 @@ function resolveCancellationResponse({
   }
 
   const date = getCancellationDate(event, timeZone, tamil);
+  const availability = getCancellationAvailability(event, now, timeZone);
+  if (!availability.available) {
+    const deadline = formatDateKey(availability.deadlineKey, tamil);
+    return {
+      answer: tamil
+        ? `மன்னிக்கவும்! ${event.name} booking-ஐ ரத்து செய்ய முடியாது. நிகழ்ச்சி ${date} அன்று நடைபெறும்; cancellation deadline (${deadline}) கடந்துவிட்டது.`
+        : `Sorry! Cancellation is no longer available for ${event.name}. The event is on ${date}, and the cancellation deadline (${deadline}) has passed. Bookings must be cancelled at least 5 days before the event date.`,
+      events: [],
+    };
+  }
+
+  const deadline = formatDateKey(availability.deadlineKey, tamil);
+  const remainingText =
+    availability.remainingDays === 1
+      ? "1 day remaining"
+      : `${availability.remainingDays} days remaining`;
   return {
     answer: tamil
-      ? `${event.name} நிகழ்ச்சிக்கான உங்கள் booking உறுதிசெய்யப்பட்டுள்ளது. நிகழ்ச்சி ${date} அன்று நடைபெறும். Eventora-வில் cancellation deadline அல்லது refund policy குறிப்பிடப்படவில்லை; எனவே cancellation window அல்லது refund-ஐ உறுதிப்படுத்த முடியவில்லை. ${CANCELLATION_CONFIRMATION_PROMPT}`
-      : `Your booking for ${event.name} is confirmed. The event is scheduled for ${date}. Eventora does not currently list a cancellation deadline or refund policy, so I can't confirm a cancellation window or refund. ${CANCELLATION_CONFIRMATION_PROMPT}`,
+      ? `ஆம், ${event.name} booking-ஐ ரத்து செய்யலாம். நிகழ்ச்சி ${date} அன்று நடைபெறுகிறது. Cancellation deadline ${deadline}. ${remainingText === "1 day remaining" ? "1 நாள் உள்ளது" : `${availability.remainingDays} நாட்கள் உள்ளன`}. Refunds are handled according to the applicable refund policy. ${CANCELLATION_CONFIRMATION_PROMPT}`
+      : `You can still cancel your ${event.name} booking. You have ${remainingText} to cancel before the cancellation deadline (${deadline}). Refunds are available according to the applicable refund policy. ${CANCELLATION_CONFIRMATION_PROMPT}`,
     events: [{ ...event, bookingId: String(booking._id) }],
   };
 }
@@ -1244,6 +1322,62 @@ function resolveChatbotResponseContent({
     return { answer: endingResponse, events: [] };
   }
 
+  const normalized = normalizeText(message);
+  const tamil = /[\u0B80-\u0BFF]/.test(message);
+
+  if (/^(hi|hello|hey|start|help|welcome)$/.test(normalized)) {
+    return {
+      answer:
+        "Hi! Welcome to Eventora! 👋\n\nHow can I help you today?\n\nAre you interested in organizing an event, booking an event, or sharing your experience with us?",
+      events: [],
+      options: [
+        { label: "Organize an Event", value: "Organize an Event" },
+        { label: "Book an Event", value: "Book an Event" },
+        { label: "Give a Review", value: "Give a Review" },
+      ],
+    };
+  }
+
+  if (/organize (?:an )?event|organis(?:e|ing) (?:an )?event|host.*event|event request/.test(normalized)) {
+    return {
+      answer:
+        "Organizing an event with Eventora is simple! That's wonderful! Would you like to organize an event with Eventora?\n\nYou can submit your event request through our Organize Event page.\n\n1. Open the Eventora website.\n2. Find the \"Organize Event\" option in the navigation bar.\n3. Open the event organization form.\n4. Fill in the required event details: organizer name, email, phone, event name, category, event date, location, expected participants, ticket fee, and description. Estimated budget is optional.\n5. Submit the form.\n\nOnce you submit your event request, our Eventora team will review the submitted details and contact you through your registered email regarding the request and its status.",
+      events: [],
+      options: [{ label: "Organize Event", value: "/organizer-events", type: "navigation" }],
+    };
+  }
+
+  if (/give (?:a |an )?review|share (?:my |an )?experience|write (?:a )?review/.test(normalized)) {
+    return {
+      answer:
+        "We'd love to hear about your experience with Eventora. Open the website's review/contact section and submit your name, email, role, and review.",
+      events: [],
+      options: [{ label: "Give a Review", value: "/comments", type: "navigation" }],
+    };
+  }
+
+  if (/^(?:book an event|book event|browse events|browse tickets)$/.test(normalized)) {
+    const categories = [...new Set(
+      (Array.isArray(events) ? events : [])
+        .map((event) => String(event.category || "").trim())
+        .filter(Boolean)
+    )].sort((left, right) => left.localeCompare(right));
+
+    if (!categories.length) {
+      return {
+        answer: "Sure! What type of event are you interested in booking? There are currently no event categories listed.",
+        events: [],
+        options: [],
+      };
+    }
+
+    return {
+      answer: "Sure! What type of event are you interested in booking?",
+      events: [],
+      options: categories.map((category) => ({ label: category, value: category })),
+    };
+  }
+
   const intent = getEventIntent(message);
   const explicitMatches = rankEventNameMatches(events, message);
   const faqAnswer = getFaqResponse(message);
@@ -1269,7 +1403,6 @@ function resolveChatbotResponseContent({
     return { answer: faqAnswer, events: [] };
   }
 
-  const tamil = /[\u0B80-\u0BFF]/.test(message);
   const categoryTerms = getCategoryTerms(message, events);
   const requestedDateRange = getRequestedDateRange(message, now, timeZone);
   const listEvents = selectEventList(events, message, now, timeZone);

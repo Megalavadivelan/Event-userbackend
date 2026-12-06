@@ -134,7 +134,7 @@ test("asks which event before retrieving bookings", async () => {
   assert.match(ending.answer, /Have a wonderful day!$/);
 });
 
-test("matches the user's own booking and explains the missing cancellation policy", async () => {
+test("matches the user's own booking and calculates the cancellation deadline", async () => {
   let bookingQuery;
   const service = createService({
     onBookingFind(query) {
@@ -156,11 +156,11 @@ test("matches the user's own booking and explains the missing cancellation polic
 
   assert.deepEqual(bookingQuery, { userId });
   assert.match(result.answer, /Tech Fest/);
-  assert.match(result.answer, /20 December 2099/);
-  assert.match(result.answer, /does not currently list a cancellation deadline or refund policy/i);
+  assert.match(result.answer, /Tech Fest/);
+  assert.match(result.answer, /15 December 2099/);
+  assert.match(result.answer, /days remaining/i);
   assert.match(result.answer, /Would you like me to proceed with cancelling your booking\?/);
   assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
-  assert.doesNotMatch(result.answer, /\d+ days? (remaining|left)/i);
   assert.equal(result.events[0].bookingId, bookingId);
 });
 

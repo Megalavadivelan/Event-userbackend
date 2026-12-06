@@ -73,7 +73,7 @@ function validateChatRequest(body) {
 
   try {
     new Intl.DateTimeFormat("en-US", {
-      timeZone: body.timeZone || "UTC",
+      timeZone: body.timeZone || "Asia/Kolkata",
     });
   } catch {
     return "Time zone must be a valid time-zone name.";
@@ -98,7 +98,7 @@ function createChatbotController(chatbotService = createChatbotService()) {
         const result = await chatbotService.ask({
           message: req.body.message.trim(),
           history: req.body.history || [],
-          timeZone: req.body.timeZone || "UTC",
+          timeZone: req.body.timeZone || "Asia/Kolkata",
           userId: req.userId,
         });
 
@@ -106,6 +106,7 @@ function createChatbotController(chatbotService = createChatbotService()) {
           success: true,
           answer: result.answer,
           events: result.events,
+          options: result.options || [],
         });
       } catch (error) {
         if (error instanceof ChatbotServiceError) {

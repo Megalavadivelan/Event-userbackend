@@ -192,7 +192,7 @@ const cancelBooking = async (req, res) => {
     });
   }
 
-  const timeZone = req.body?.timeZone || "UTC";
+  const timeZone = req.body?.timeZone || "Asia/Kolkata";
   try {
     new Intl.DateTimeFormat("en-US", { timeZone });
   } catch {
@@ -220,7 +220,9 @@ const cancelBooking = async (req, res) => {
             ? 409
             : result.code === "EVENT_DATE_UNAVAILABLE"
               ? 422
-              : 500;
+              : result.code === "CANCELLATION_DEADLINE_PASSED"
+                ? 409
+                : 500;
 
     return res.status(statusCode).json(result);
   } catch (error) {

@@ -262,7 +262,7 @@ const cancelBookingData = async (
     const {
       bookingModel = BookTicketModel,
       eventModel = EventModel,
-      timeZone = "UTC",
+      timeZone = "Asia/Kolkata",
       now = () => new Date(),
     } = options;
 
@@ -345,6 +345,23 @@ const cancelBookingData = async (
           success: false,
           code: "EVENT_COMPLETED",
           message: "The event has already taken place; the booking was not cancelled.",
+        };
+      }
+
+      const [eventYear, eventMonth, eventDay] =
+        eventDateKey.split("-").map(Number);
+      const deadline = new Date(
+        Date.UTC(eventYear, eventMonth - 1, eventDay - 5)
+      );
+      const deadlineKey = `${deadline.getUTCFullYear()}-${String(
+        deadline.getUTCMonth() + 1
+      ).padStart(2, "0")}-${String(deadline.getUTCDate()).padStart(2, "0")}`;
+      if (todayDateKey > deadlineKey) {
+        return {
+          success: false,
+          code: "CANCELLATION_DEADLINE_PASSED",
+          message:
+            "The cancellation deadline has passed; the booking was not cancelled.",
         };
       }
     }
