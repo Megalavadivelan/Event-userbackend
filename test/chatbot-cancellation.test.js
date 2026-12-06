@@ -364,8 +364,8 @@ test("rejects cancellation requests without a token", async (t) => {
 
 test("cancels only the authenticated user's booking and checks the event date", async () => {
   let bookingQuery;
-  let saved = false;
-  const savedBooking = { ...booking, async save() { saved = true; } };
+  let updateQuery;
+  const savedBooking = { ...booking };
   const result = await cancelBookingData(
     bookingId,
     userId,
@@ -376,16 +376,23 @@ test("cancels only the authenticated user's booking and checks the event date", 
           bookingQuery = query;
           return savedBooking;
         },
+        async findOneAndUpdate(query, update) {
+          updateQuery = query;
+          Object.assign(savedBooking, update.$set);
+          return savedBooking;
+        },
       },
       eventModel: queryEventModel(event),
-      timeZone: "UTC",
       now: () => new Date("2099-11-20T00:00:00.000Z"),
     }
   );
 
   assert.deepEqual(bookingQuery, { _id: bookingId, userId });
-  assert.equal(saved, true);
+  assert.deepEqual(updateQuery, { _id: bookingId, userId, status: "Confirmed" });
   assert.equal(savedBooking.status, "Cancelled");
+  assert.equal(savedBooking.refundStatus, "Not Applicable");
+  assert.equal(savedBooking.cancellationDate.toISOString(), "2099-11-20T00:00:00.000Z");
+  assert.equal(result.remainingCancellationDays, 25);
   assert.equal(result.success, true);
 });
 
@@ -398,7 +405,10 @@ test("does not cancel when the event date is unavailable", async () => {
     {
       bookingModel: {
         async findOne() {
-          return { ...booking, async save() { saved = true; } };
+          return { ...booking };
+        },
+        async findOneAndUpdate() {
+          saved = true;
         },
       },
       eventModel: queryEventModel({ ...event, date: "" }),
@@ -418,7 +428,10 @@ test("does not cancel completed events or bookings not owned by the user", async
     {
       bookingModel: {
         async findOne() {
-          return { ...booking, async save() { saved = true; } };
+          return { ...booking };
+        },
+        async findOneAndUpdate() {
+          saved = true;
         },
       },
       eventModel: queryEventModel({ ...event, status: "Completed" }),
@@ -435,6 +448,9 @@ test("does not cancel completed events or bookings not owned by the user", async
         async findOne(query) {
           assert.equal(query.userId, "507f1f77bcf86cd799439099");
           return null;
+        },
+        async findOneAndUpdate() {
+          assert.fail("Unowned bookings must not be updated.");
         },
       },
     }
@@ -457,12 +473,10 @@ test("reports persistence failures without returning a successful cancellation",
       {
         bookingModel: {
           async findOne() {
-            return {
-              ...booking,
-              async save() {
-                throw new Error("database details");
-              },
-            };
+            return { ...booking };
+          },
+          async findOneAndUpdate() {
+            throw new Error("database details");
           },
         },
         eventModel: queryEventModel(event),

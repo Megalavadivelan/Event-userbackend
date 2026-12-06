@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const BookTicketModel = require("../model/BookTicketModel");
 const {
   sendBookingConfirmationEmail,
+  sendBookingCancellationEmail,
 } = require("../service/BookingConfirmationEmailService");
 const {
   createBookingData,
@@ -184,7 +185,13 @@ const getUserBookings = async (req, res) => {
   }
 };
 
-const cancelBooking = async (req, res) => {
+const createCancelBookingHandler = (
+  {
+    cancelData = cancelBookingData,
+    bookingModel = BookTicketModel,
+    sendCancellationEmail = sendBookingCancellationEmail,
+  } = {}
+) => async (req, res) => {
   if (!req.userId) {
     return res.status(401).json({
       success: false,
@@ -192,39 +199,81 @@ const cancelBooking = async (req, res) => {
     });
   }
 
-  const timeZone = req.body?.timeZone || "Asia/Kolkata";
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone });
-  } catch {
-    return res.status(400).json({
-      success: false,
-      message: "Time zone must be a valid time-zone name.",
-    });
-  }
-
-  try {
-    const result = await cancelBookingData(
+    const result = await cancelData(
       req.params.id,
       req.userId,
-      false,
-      { timeZone }
+      false
     );
-    const statusCode = result.success
-      ? 200
-      : result.code === "INVALID_BOOKING_ID"
-        ? 400
-        : result.code === "BOOKING_NOT_FOUND"
-          ? 404
-          : result.code === "BOOKING_ALREADY_CANCELLED" ||
-              result.code === "EVENT_COMPLETED"
-            ? 409
+    if (!result.success) {
+      const statusCode =
+        result.code === "INVALID_BOOKING_ID"
+          ? 400
+          : result.code === "BOOKING_NOT_FOUND"
+            ? 404
             : result.code === "EVENT_DATE_UNAVAILABLE"
               ? 422
-              : result.code === "CANCELLATION_DEADLINE_PASSED"
-                ? 409
-                : 500;
+              : result.code === "REFUND_FAILED"
+                ? 502
+                : [
+                      "BOOKING_ALREADY_CANCELLED",
+                      "BOOKING_NOT_CANCELLABLE",
+                      "CANCELLATION_CONFLICT",
+                      "CANCELLATION_DEADLINE_PASSED",
+                      "EVENT_ALREADY_STARTED",
+                      "EVENT_COMPLETED",
+                    ].includes(result.code)
+                  ? 409
+                  : 500;
+      return res.status(statusCode).json(result);
+    }
 
-    return res.status(statusCode).json(result);
+    let emailSent = false;
+    let emailError = null;
+    const emailStatusUpdate = {
+      cancellationEmailStatus: "Failed",
+    };
+
+    try {
+      await sendCancellationEmail(result.booking);
+      emailSent = true;
+      emailStatusUpdate.cancellationEmailStatus = "Sent";
+      emailStatusUpdate.cancellationEmailSentAt = new Date();
+    } catch (error) {
+      const errorCode = typeof error?.code === "string" ? error.code : "";
+      console.error("BOOKING CANCELLATION EMAIL ERROR:", {
+        name: error instanceof Error ? error.name : "UnknownError",
+        ...(errorCode ? { code: errorCode } : {}),
+      });
+      emailError =
+        errorCode === "MAIL_CONFIGURATION"
+          ? "Email service is not configured."
+          : errorCode === "MAIL_RECIPIENT_MISSING"
+            ? "Booking email address is unavailable."
+            : "Email provider failed to deliver the cancellation notice.";
+    }
+
+    try {
+      await bookingModel.updateOne(
+        { _id: result.booking._id, userId: req.userId },
+        { $set: emailStatusUpdate }
+      );
+    } catch (error) {
+      console.error("BOOKING CANCELLATION EMAIL STATUS UPDATE FAILED:", {
+        name: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+
+    result.booking.cancellationEmailStatus =
+      emailStatusUpdate.cancellationEmailStatus;
+    result.booking.cancellationEmailSentAt =
+      emailStatusUpdate.cancellationEmailSentAt || null;
+
+    return res.status(200).json({
+      ...result,
+      emailSent,
+      emailError,
+    });
   } catch (error) {
     console.error("CANCEL BOOKING REQUEST FAILED:", {
       name: error instanceof Error ? error.name : "UnknownError",
@@ -236,12 +285,15 @@ const cancelBooking = async (req, res) => {
   }
 };
 
+const cancelBooking = createCancelBookingHandler();
+
 module.exports = {
   createBooking,
   getBookings,
   getIndividualBooking,
   getUserBookings,
   cancelBooking,
+  createCancelBookingHandler,
   resendBookingConfirmation,
   createResendConfirmationHandler,
 };

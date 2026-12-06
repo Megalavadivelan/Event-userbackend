@@ -4,7 +4,11 @@ const mongoose = require("mongoose");
 const BookTicketModel = require("../model/BookTicketModel");
 const SignupModel = require("../model/SignupModel");
 const EventModel = require("../model/EventModel");
-const { getTimeParts, parseEventStart } = require("./ChatbotService");
+const {
+  getIndiaDateKey,
+  isValidEventDate,
+} = require("../utils/eventExpiration");
+const { processMockRefund } = require("./MockRefundService");
 
 // =====================================================
 // CREATE BOOKING
@@ -262,8 +266,8 @@ const cancelBookingData = async (
     const {
       bookingModel = BookTicketModel,
       eventModel = EventModel,
-      timeZone = "Asia/Kolkata",
       now = () => new Date(),
+      refundProcessor = processMockRefund,
     } = options;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -274,13 +278,13 @@ const cancelBookingData = async (
       };
     }
 
-    const query = { _id: id };
+    const ownerQuery = { _id: id };
 
     if (!isAdmin) {
-      query.userId = userId;
+      ownerQuery.userId = userId;
     }
 
-    const booking = await bookingModel.findOne(query);
+    const booking = await bookingModel.findOne(ownerQuery);
 
     if (!booking) {
       return {
@@ -298,12 +302,19 @@ const cancelBookingData = async (
       };
     }
 
+    if (!["Confirmed", "Cancelled"].includes(booking.status)) {
+      return {
+        success: false,
+        code: "BOOKING_NOT_CANCELLABLE",
+        message: "This booking is not in a cancellable state.",
+      };
+    }
+
     const event = await eventModel
       .findById(booking.eventId)
       .select("date time status")
       .lean();
-    const eventStart = event && parseEventStart(event, timeZone);
-    if (!event || !event.date || !eventStart) {
+    if (!event || !isValidEventDate(event.date)) {
       return {
         success: false,
         code: "EVENT_DATE_UNAVAILABLE",
@@ -311,7 +322,12 @@ const cancelBookingData = async (
       };
     }
 
-    if (event.status === "Completed") {
+    const eventStatus = String(event.status || "").trim().toLowerCase();
+    if (
+      eventStatus === "completed" ||
+      eventStatus === "complete" ||
+      eventStatus === "ended"
+    ) {
       return {
         success: false,
         code: "EVENT_COMPLETED",
@@ -319,60 +335,145 @@ const cancelBookingData = async (
       };
     }
 
-    if (event.status !== "Ongoing") {
-      const getLocalDateKey = (date) =>
-        new Intl.DateTimeFormat("en-CA", {
-          timeZone,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        })
-          .formatToParts(date)
-          .filter((part) => part.type !== "literal")
-          .map((part) => part.value)
-          .join("-");
-      const eventDateKey = getLocalDateKey(eventStart);
-      const currentTime = now();
-      const todayDateKey = getLocalDateKey(currentTime);
-      const eventHasTime = Boolean(getTimeParts(event.time));
-      const hasPassed =
-        eventDateKey < todayDateKey ||
-        (eventDateKey === todayDateKey &&
-          eventHasTime &&
-          eventStart.getTime() <= currentTime.getTime());
-      if (hasPassed) {
-        return {
-          success: false,
-          code: "EVENT_COMPLETED",
-          message: "The event has already taken place; the booking was not cancelled.",
-        };
-      }
-
-      const [eventYear, eventMonth, eventDay] =
-        eventDateKey.split("-").map(Number);
-      const deadline = new Date(
-        Date.UTC(eventYear, eventMonth - 1, eventDay - 5)
-      );
-      const deadlineKey = `${deadline.getUTCFullYear()}-${String(
-        deadline.getUTCMonth() + 1
-      ).padStart(2, "0")}-${String(deadline.getUTCDate()).padStart(2, "0")}`;
-      if (todayDateKey > deadlineKey) {
-        return {
-          success: false,
-          code: "CANCELLATION_DEADLINE_PASSED",
-          message:
-            "The cancellation deadline has passed; the booking was not cancelled.",
-        };
-      }
+    if (eventStatus === "ongoing") {
+      return {
+        success: false,
+        code: "EVENT_ALREADY_STARTED",
+        message: "The event is already in progress; the booking was not cancelled.",
+      };
     }
 
-    booking.status = "Cancelled";
-    await booking.save();
+    const currentTime = now();
+    const todayDateKey = getIndiaDateKey(currentTime);
+    if (event.date < todayDateKey) {
+      return {
+        success: false,
+        code: "EVENT_COMPLETED",
+        message: "The event has already taken place; the booking was not cancelled.",
+      };
+    }
+
+    const [eventYear, eventMonth, eventDay] = event.date.split("-").map(Number);
+    const deadline = new Date(
+      Date.UTC(eventYear, eventMonth - 1, eventDay - 5)
+    );
+    const deadlineKey = `${deadline.getUTCFullYear()}-${String(
+      deadline.getUTCMonth() + 1
+    ).padStart(2, "0")}-${String(deadline.getUTCDate()).padStart(2, "0")}`;
+    const remainingCancellationDays = Math.max(
+      0,
+      Math.round(
+        (Date.parse(`${deadlineKey}T00:00:00.000Z`) -
+          Date.parse(`${todayDateKey}T00:00:00.000Z`)) /
+          86400000
+      )
+    );
+
+    if (todayDateKey > deadlineKey) {
+      return {
+        success: false,
+        code: "CANCELLATION_DEADLINE_PASSED",
+        message:
+          "The cancellation deadline has passed; the booking was not cancelled.",
+        cancellationDeadline: deadlineKey,
+        remainingCancellationDays: 0,
+      };
+    }
+
+    let refund;
+    try {
+      refund = await refundProcessor(booking);
+      if (
+        refund?.success !== true ||
+        !["Mock Refunded", "Not Applicable"].includes(refund.status) ||
+        !Number.isFinite(refund.amount) ||
+        refund.amount < 0 ||
+        (refund.status === "Mock Refunded" &&
+          (refund.amount === 0 || !refund.referenceId)) ||
+        (refund.status === "Not Applicable" && refund.amount !== 0)
+      ) {
+        throw new Error("Refund processor did not confirm the refund.");
+      }
+    } catch (error) {
+      if (typeof bookingModel.updateOne === "function") {
+        try {
+          await bookingModel.updateOne(
+            { ...ownerQuery, status: "Confirmed" },
+            { $set: { refundStatus: "Failed" } }
+          );
+        } catch (updateError) {
+          console.error("REFUND FAILURE STATUS UPDATE FAILED:", {
+            name:
+              updateError instanceof Error
+                ? updateError.name
+                : "UnknownError",
+          });
+        }
+      }
+      console.error("BOOKING REFUND FAILED:", {
+        code: typeof error?.code === "string" ? error.code : "REFUND_FAILED",
+      });
+      return {
+        success: false,
+        code: "REFUND_FAILED",
+        message:
+          "The mock refund could not be completed; the booking remains confirmed.",
+      };
+    }
+
+    const cancellationDate = currentTime;
+    const updatedBooking = await bookingModel.findOneAndUpdate(
+      { ...ownerQuery, status: "Confirmed" },
+      {
+        $set: {
+          status: "Cancelled",
+          cancellationDate,
+          refundStatus: refund.status,
+          refundAmount: refund.amount,
+          refundReferenceId: refund.referenceId || "",
+          cancellationEmailStatus: "Not Sent",
+          cancellationEmailSentAt: null,
+        },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!updatedBooking) {
+      const currentBooking = await bookingModel.findOne(ownerQuery);
+      if (!currentBooking) {
+        return {
+          success: false,
+          code: "BOOKING_NOT_FOUND",
+          message: "Booking not found.",
+        };
+      }
+      if (currentBooking.status === "Cancelled") {
+        return {
+          success: false,
+          code: "BOOKING_ALREADY_CANCELLED",
+          message: "Booking is already cancelled.",
+        };
+      }
+      return {
+        success: false,
+        code: "CANCELLATION_CONFLICT",
+        message: "Booking changed while cancellation was being processed.",
+      };
+    }
 
     return {
       success: true,
       message: "Booking cancelled successfully.",
-      booking,
+      booking: updatedBooking,
+      refund: {
+        status: refund.status,
+        amount: refund.amount,
+        referenceId: refund.referenceId || "",
+        mode: "mock",
+      },
+      cancellationDate,
+      cancellationDeadline: deadlineKey,
+      remainingCancellationDays,
     };
   } catch (error) {
     console.error("CANCEL BOOKING ERROR:", {
