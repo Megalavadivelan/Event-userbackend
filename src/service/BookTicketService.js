@@ -46,13 +46,26 @@ const findBookingByIdempotencyKey = async (
   return query;
 };
 
+const createQuantityOnlyBookingPayloadHash = (eventId, ticketCount) =>
+  crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        eventId: String(eventId),
+        numberOfTickets: ticketCount,
+      })
+    )
+    .digest("hex");
+
 const idempotencyResult = (booking, payloadHash, eventId, ticketCount) => {
-  const sameTicketSelection =
+  const sameLegacyTicketSelection =
     String(booking.eventId) === String(eventId) &&
-    Number(booking.numberOfTickets) === ticketCount;
+    Number(booking.numberOfTickets) === ticketCount &&
+    booking.idempotencyPayloadHash ===
+      createQuantityOnlyBookingPayloadHash(eventId, ticketCount);
   if (
     booking.idempotencyPayloadHash !== payloadHash &&
-    !sameTicketSelection
+    !sameLegacyTicketSelection
   ) {
     return {
       success: false,
@@ -212,10 +225,15 @@ const initializeTicketInventory = async (
   return event;
 };
 
-const createBookingPayloadHash = (eventId, ticketCount) => {
+const createBookingPayloadHash = (eventId, ticketCount, attendees) => {
   const normalizedPayload = {
     eventId: String(eventId),
     numberOfTickets: ticketCount,
+    attendees: attendees.map((attendee) => ({
+      name: attendee.name.trim(),
+      email: attendee.email.trim().toLowerCase(),
+      phone: attendee.phone.trim(),
+    })),
   };
   return crypto
     .createHash("sha256")
@@ -261,8 +279,8 @@ const createBookingData = async (
       };
     }
 
-    const { eventId, numberOfTickets } = body || {};
-    if (!eventId || numberOfTickets === undefined) {
+    const { eventId, numberOfTickets, attendees } = body || {};
+    if (!eventId || numberOfTickets === undefined || !attendees) {
       return { success: false, message: "Required booking details are missing." };
     }
 
@@ -272,11 +290,62 @@ const createBookingData = async (
 
     const ticketCount = Number(numberOfTickets);
 
-    if (!Number.isInteger(ticketCount) || ticketCount < 1 || ticketCount > 4) {
-      return { success: false, message: "You can book maximum 4 tickets." };
+    if (!Number.isInteger(ticketCount) || ticketCount < 1 || ticketCount > 5) {
+      return { success: false, message: "You can book maximum 5 tickets." };
     }
 
-    const payloadHash = createBookingPayloadHash(eventId, ticketCount);
+    if (!Array.isArray(attendees) || attendees.length !== ticketCount) {
+      return {
+        success: false,
+        message: "Attendee details must match the number of tickets.",
+      };
+    }
+
+    for (let i = 0; i < attendees.length; i++) {
+      const attendee = attendees[i];
+
+      if (
+        !attendee ||
+        typeof attendee.name !== "string" ||
+        !attendee.name.trim() ||
+        typeof attendee.email !== "string" ||
+        !attendee.email.trim() ||
+        typeof attendee.phone !== "string" ||
+        !attendee.phone.trim()
+      ) {
+        return {
+          success: false,
+          message: `Name, email and phone are required for attendee ${i + 1}.`,
+        };
+      }
+
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailPattern.test(attendee.email.trim())) {
+        return {
+          success: false,
+          message: `Invalid email for attendee ${i + 1}.`,
+        };
+      }
+
+      const phonePattern = /^[6-9]\d{9}$/;
+      if (!phonePattern.test(attendee.phone.trim())) {
+        return {
+          success: false,
+          message: `Invalid phone number for attendee ${i + 1}.`,
+        };
+      }
+    }
+
+    const normalizedAttendees = attendees.map((attendee) => ({
+      name: attendee.name.trim(),
+      email: attendee.email.trim().toLowerCase(),
+      phone: attendee.phone.trim(),
+    }));
+    const payloadHash = createBookingPayloadHash(
+      eventId,
+      ticketCount,
+      normalizedAttendees
+    );
     const userId = new mongoose.Types.ObjectId(String(authenticatedUserId));
     const priorBooking = await findBookingByIdempotencyKey(
       bookingModel,
@@ -375,12 +444,15 @@ const createBookingData = async (
         {
           $inc: {
             allocatedSeatCount: ticketCount,
+            seatNumberSequence: ticketCount,
           },
         },
         { new: true, session }
       );
       if (typeof allocationQuery.select === "function") {
-        allocationQuery = allocationQuery.select("+allocatedSeatCount");
+        allocationQuery = allocationQuery.select(
+          "+allocatedSeatCount +seatNumberSequence"
+        );
       }
       const allocatedEvent = await allocationQuery;
       if (!allocatedEvent) {
@@ -399,6 +471,17 @@ const createBookingData = async (
         };
       }
 
+      const lastSeatNumber = Number(allocatedEvent.seatNumberSequence);
+      if (!Number.isInteger(lastSeatNumber) || lastSeatNumber < ticketCount) {
+        throw new Error("Unable to allocate unique seat numbers.");
+      }
+      const firstSeatNumber = lastSeatNumber - ticketCount + 1;
+      const allocatedAttendees = normalizedAttendees.map(
+        (attendee, index) => ({
+          ...attendee,
+          seatNumber: `S-${String(firstSeatNumber + index).padStart(4, "0")}`,
+        })
+      );
       const price = event.ticketPrice;
       const bookingData = {
         userId,
@@ -412,6 +495,7 @@ const createBookingData = async (
         eventCategory: event.category || "Event",
         ticketPrice: price,
         numberOfTickets: ticketCount,
+        attendees: allocatedAttendees,
         totalAmount: price * ticketCount,
         status: "Confirmed",
         idempotencyKey,
@@ -442,9 +526,18 @@ const createBookingData = async (
       );
       if (existingBooking) {
         const ticketCount = Number(body?.numberOfTickets);
+        const normalizedAttendees = body.attendees.map((attendee) => ({
+          name: attendee.name.trim(),
+          email: attendee.email.trim().toLowerCase(),
+          phone: attendee.phone.trim(),
+        }));
         return idempotencyResult(
           existingBooking,
-          createBookingPayloadHash(body?.eventId, ticketCount),
+          createBookingPayloadHash(
+            body?.eventId,
+            ticketCount,
+            normalizedAttendees
+          ),
           body?.eventId,
           ticketCount
         );

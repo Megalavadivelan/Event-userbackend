@@ -133,7 +133,7 @@ const BookTicketSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 1,
-      max: 4,
+      max: 5,
     },
 
     // =================================================
@@ -142,7 +142,21 @@ const BookTicketSchema = new mongoose.Schema(
 
     attendees: {
       type: [AttendeeSchema],
-      default: undefined,
+      required: true,
+
+      validate: {
+        validator: function (value) {
+          return (
+            Array.isArray(value) &&
+            value.length >= 1 &&
+            value.length <= 5 &&
+            value.length === Number(this.numberOfTickets)
+          );
+        },
+
+        message:
+          "Attendee count must match number of tickets.",
+      },
     },
 
     // =================================================

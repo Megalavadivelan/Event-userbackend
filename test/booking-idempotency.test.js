@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const mongoose = require("mongoose");
+const crypto = require("node:crypto");
 const BookTicketModel = require("../src/model/BookTicketModel");
 const {
   createBookingData,
@@ -11,6 +12,9 @@ const eventId = "507f1f77bcf86cd799439012";
 const bookingBody = {
   eventId,
   numberOfTickets: 1,
+  attendees: [
+    { name: "Alex One", email: "alex@example.com", phone: "9876543210" },
+  ],
 };
 
 const makeQuery = (getValue) => ({
@@ -63,7 +67,7 @@ const createHarness = () => {
               maxSequence: Math.max(
                 0,
                 ...bookings.flatMap((booking) =>
-                  (booking.attendees || []).map((attendee) =>
+                  booking.attendees.map((attendee) =>
                     Number(attendee.seatNumber.slice(2))
                   )
                 )
@@ -122,9 +126,7 @@ const createHarness = () => {
         const nextCount = event.allocatedSeatCount + count;
         if (nextCount <= event.tickets) {
           event.allocatedSeatCount = nextCount;
-          if (update.$inc.seatNumberSequence) {
-            event.seatNumberSequence += update.$inc.seatNumberSequence;
-          }
+          event.seatNumberSequence += update.$inc.seatNumberSequence;
           updated = { ...event };
         }
       }
@@ -203,7 +205,9 @@ test("rejects reuse of one key for a different request payload", async () => {
   await submit(harness, "reused-key-0001");
   const result = await submit(harness, "reused-key-0001", {
     ...bookingBody,
-    numberOfTickets: 2,
+    attendees: [
+      { name: "Different Attendee", email: "other@example.com", phone: "9876543211" },
+    ],
   });
 
   assert.equal(result.success, false);
@@ -212,13 +216,14 @@ test("rejects reuse of one key for a different request payload", async () => {
   assert.equal(harness.event.allocatedSeatCount, 1);
 });
 
-test("replays a historical attendee booking for the same event and quantity", async () => {
+test("replays a historical quantity-only booking with attendee details", async () => {
   const harness = createHarness();
   const first = await submit(harness, "legacy-retry-0001");
-  harness.bookings[0].idempotencyPayloadHash = "legacy-attendee-payload-hash";
-  harness.bookings[0].attendees = [
-    { name: "Historical attendee", email: "old@example.com", phone: "9876543210" },
-  ];
+  harness.bookings[0].idempotencyPayloadHash = crypto
+    .createHash("sha256")
+    .update(JSON.stringify({ eventId, numberOfTickets: 1 }))
+    .digest("hex");
+  delete harness.bookings[0].attendees;
 
   const retry = await submit(harness, "legacy-retry-0001");
 
@@ -226,7 +231,7 @@ test("replays a historical attendee booking for the same event and quantity", as
   assert.equal(retry.success, true);
   assert.equal(retry.idempotentReplay, true);
   assert.equal(harness.bookings.length, 1);
-  assert.equal(harness.bookings[0].attendees.length, 1);
+  assert.equal(retry.booking.attendees, undefined);
 });
 
 test("allows an intentional repeat booking with a new key", async () => {
@@ -257,7 +262,7 @@ test("defines a partial unique database index scoped to user and key", () => {
   });
 });
 
-test("validates new bookings without attendees and preserves historical attendees", async () => {
+test("validates attendee quantities in booking documents", async () => {
   const requiredBookingFields = {
     userId,
     userName: "Eventora User",
@@ -266,19 +271,40 @@ test("validates new bookings without attendees and preserves historical attendee
     eventName: "Galaxy Night",
     numberOfTickets: 3,
     totalAmount: 120,
+    attendees: [
+      { name: "Alex One", email: "alex@example.com", phone: "9876543210" },
+      { name: "Alex Two", email: "second@example.com", phone: "9876543211" },
+      { name: "Alex Three", email: "third@example.com", phone: "9876543212" },
+    ],
     idempotencyKey: "schema-check-0001",
     idempotencyPayloadHash: "a".repeat(64),
   };
   const newBooking = new BookTicketModel(requiredBookingFields);
   await newBooking.validate();
-  assert.equal(newBooking.attendees, undefined);
+  assert.equal(newBooking.attendees.length, 3);
 
   const historicalBooking = new BookTicketModel({
     ...requiredBookingFields,
-    attendees: [
-      { name: "Historical attendee", email: "old@example.com", phone: "9876543210" },
-    ],
   });
   await historicalBooking.validate();
-  assert.equal(historicalBooking.attendees.length, 1);
+  assert.equal(historicalBooking.attendees.length, 3);
+
+  const mismatchedBooking = new BookTicketModel({
+    ...requiredBookingFields,
+    attendees: requiredBookingFields.attendees.slice(0, 2),
+  });
+  await assert.rejects(mismatchedBooking.validate());
+
+  const fiveAttendees = Array.from({ length: 5 }, (_, index) => ({
+    name: `Attendee ${index + 1}`,
+    email: `attendee${index + 1}@example.com`,
+    phone: `98765432${String(index).padStart(2, "0")}`,
+  }));
+  const fiveTicketBooking = new BookTicketModel({
+    ...requiredBookingFields,
+    numberOfTickets: 5,
+    attendees: fiveAttendees,
+  });
+  await fiveTicketBooking.validate();
+  assert.equal(fiveTicketBooking.attendees.length, 5);
 });
