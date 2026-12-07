@@ -13,12 +13,7 @@ const bookingBody = {
   eventTime: "7:30 PM",
   eventLocation: "Moon Hall",
   eventCategory: "Music",
-  ticketPrice: 1,
-  numberOfTickets: 2,
-  attendees: [
-    { name: "Alex One", email: "shared@example.com", phone: "9876543210" },
-    { name: "Alex Two", email: "SHARED@example.com", phone: "9876543211" },
-  ],
+  numberOfTickets: 3,
 };
 
 const makeQuery = (getValue) => ({
@@ -79,7 +74,7 @@ const createDependencies = ({
               maxSequence: Math.max(
                 0,
                 ...bookings.flatMap((booking) =>
-                  booking.attendees.map((attendee) =>
+                  (booking.attendees || []).map((attendee) =>
                     Number(attendee.seatNumber?.slice(2)) || 0
                   )
                 )
@@ -151,7 +146,9 @@ const createDependencies = ({
           const nextCount = event.allocatedSeatCount + requestedCount;
           if (nextCount <= event.tickets) {
             event.allocatedSeatCount = nextCount;
-            event.seatNumberSequence += update.$inc.seatNumberSequence;
+            if (update.$inc.seatNumberSequence) {
+              event.seatNumberSequence += update.$inc.seatNumberSequence;
+            }
             updated = { ...event };
           }
         } else if (event.allocatedSeatCount >= Math.abs(requestedCount)) {
@@ -204,29 +201,38 @@ const createBooking = (dependencies, overrides = {}) =>
     }
   );
 
-test("persists unique seat numbers and uses authoritative event details and price", async () => {
+test("books three tickets without attendee details and uses the event price", async () => {
   const dependencies = createDependencies();
   const result = await createBooking(dependencies);
 
   assert.equal(result.success, true);
   assert.equal(result.booking.eventName, "Galaxy Night");
   assert.equal(result.booking.ticketPrice, 40);
-  assert.equal(result.booking.totalAmount, 80);
-  assert.deepEqual(
-    result.booking.attendees.map((attendee) => attendee.seatNumber),
-    ["S-0001", "S-0002"]
-  );
-  assert.equal(result.booking.attendees[1].email, "shared@example.com");
+  assert.equal(result.booking.numberOfTickets, 3);
+  assert.equal(result.booking.totalAmount, 120);
+  assert.equal(dependencies.event.allocatedSeatCount, 3);
+  assert.equal(Object.hasOwn(result.booking, "attendees"), false);
   assert.equal(result.booking.idempotencyKey, undefined);
   assert.equal(result.booking.idempotencyPayloadHash, undefined);
 });
 
-test("continues the unique seat sequence across separate bookings", async () => {
+test("does not persist attendee details sent by a legacy client", async () => {
+  const dependencies = createDependencies();
+  const result = await createBooking(dependencies, {
+    attendees: [
+      { name: "Ignored attendee", email: "ignored@example.com", phone: "123" },
+    ],
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(Object.hasOwn(result.booking, "attendees"), false);
+});
+
+test("allows multiple bookings without attendee details", async () => {
   const dependencies = createDependencies();
   const oneTicketBody = {
     ...bookingBody,
     numberOfTickets: 1,
-    attendees: [bookingBody.attendees[0]],
   };
   const first = await createBooking(dependencies, oneTicketBody);
   const second = await createBookingData(oneTicketBody, userId, {
@@ -236,8 +242,11 @@ test("continues the unique seat sequence across separate bookings", async () => 
 
   assert.equal(first.success, true);
   assert.equal(second.success, true);
-  assert.equal(first.booking.attendees[0].seatNumber, "S-0001");
-  assert.equal(second.booking.attendees[0].seatNumber, "S-0002");
+  assert.equal(first.booking.numberOfTickets, 1);
+  assert.equal(second.booking.numberOfTickets, 1);
+  assert.equal(dependencies.event.allocatedSeatCount, 2);
+  assert.equal(Object.hasOwn(first.booking, "attendees"), false);
+  assert.equal(Object.hasOwn(second.booking, "attendees"), false);
 });
 
 test("does not save a booking when the event does not exist", async () => {
@@ -267,7 +276,6 @@ test("atomically accepts only one competing request for the final ticket", async
   const oneTicketBody = {
     ...bookingBody,
     numberOfTickets: 1,
-    attendees: [bookingBody.attendees[0]],
   };
   const results = await Promise.all([
     createBookingData(oneTicketBody, userId, {

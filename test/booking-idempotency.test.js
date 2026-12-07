@@ -11,9 +11,6 @@ const eventId = "507f1f77bcf86cd799439012";
 const bookingBody = {
   eventId,
   numberOfTickets: 1,
-  attendees: [
-    { name: "Alex One", email: "alex@example.com", phone: "9876543210" },
-  ],
 };
 
 const makeQuery = (getValue) => ({
@@ -66,7 +63,7 @@ const createHarness = () => {
               maxSequence: Math.max(
                 0,
                 ...bookings.flatMap((booking) =>
-                  booking.attendees.map((attendee) =>
+                  (booking.attendees || []).map((attendee) =>
                     Number(attendee.seatNumber.slice(2))
                   )
                 )
@@ -125,7 +122,9 @@ const createHarness = () => {
         const nextCount = event.allocatedSeatCount + count;
         if (nextCount <= event.tickets) {
           event.allocatedSeatCount = nextCount;
-          event.seatNumberSequence += update.$inc.seatNumberSequence;
+          if (update.$inc.seatNumberSequence) {
+            event.seatNumberSequence += update.$inc.seatNumberSequence;
+          }
           updated = { ...event };
         }
       }
@@ -204,15 +203,30 @@ test("rejects reuse of one key for a different request payload", async () => {
   await submit(harness, "reused-key-0001");
   const result = await submit(harness, "reused-key-0001", {
     ...bookingBody,
-    attendees: [
-      { name: "Different Attendee", email: "other@example.com", phone: "9876543211" },
-    ],
+    numberOfTickets: 2,
   });
 
   assert.equal(result.success, false);
   assert.equal(result.code, "IDEMPOTENCY_KEY_REUSED");
   assert.equal(harness.bookings.length, 1);
   assert.equal(harness.event.allocatedSeatCount, 1);
+});
+
+test("replays a historical attendee booking for the same event and quantity", async () => {
+  const harness = createHarness();
+  const first = await submit(harness, "legacy-retry-0001");
+  harness.bookings[0].idempotencyPayloadHash = "legacy-attendee-payload-hash";
+  harness.bookings[0].attendees = [
+    { name: "Historical attendee", email: "old@example.com", phone: "9876543210" },
+  ];
+
+  const retry = await submit(harness, "legacy-retry-0001");
+
+  assert.equal(first.success, true);
+  assert.equal(retry.success, true);
+  assert.equal(retry.idempotentReplay, true);
+  assert.equal(harness.bookings.length, 1);
+  assert.equal(harness.bookings[0].attendees.length, 1);
 });
 
 test("allows an intentional repeat booking with a new key", async () => {
@@ -241,4 +255,30 @@ test("defines a partial unique database index scoped to user and key", () => {
   assert.deepEqual(idempotencyIndex[1].partialFilterExpression, {
     idempotencyKey: { $type: "string" },
   });
+});
+
+test("validates new bookings without attendees and preserves historical attendees", async () => {
+  const requiredBookingFields = {
+    userId,
+    userName: "Eventora User",
+    userEmail: "user@example.com",
+    eventId,
+    eventName: "Galaxy Night",
+    numberOfTickets: 3,
+    totalAmount: 120,
+    idempotencyKey: "schema-check-0001",
+    idempotencyPayloadHash: "a".repeat(64),
+  };
+  const newBooking = new BookTicketModel(requiredBookingFields);
+  await newBooking.validate();
+  assert.equal(newBooking.attendees, undefined);
+
+  const historicalBooking = new BookTicketModel({
+    ...requiredBookingFields,
+    attendees: [
+      { name: "Historical attendee", email: "old@example.com", phone: "9876543210" },
+    ],
+  });
+  await historicalBooking.validate();
+  assert.equal(historicalBooking.attendees.length, 1);
 });
