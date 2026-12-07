@@ -15,8 +15,11 @@ from the selected MongoDB records. General “next event” questions select the
 nearest upcoming event, while event-duration questions are not mistaken for
 countdowns. Gemini receives only the single matched
 event when a natural-language explanation is needed, with instructions not to
-invent details. Assistant answers end with one rotating, language-aware closing
-greeting. The response remains `{ success, answer, events }`.
+invent details. Cancellation and refund questions receive the fixed booking
+policies, and event ticket availability is calculated from confirmed booking
+quantities and the event's ticket total. Assistant answers end with one
+rotating, language-aware closing greeting. The response remains
+`{ success, answer, events }`.
 
 Configure `GEMINI_API_KEY` in the backend environment. `GEMINI_MODEL` is
 optional and defaults to `gemini-3.5-flash-lite`. For local development, put

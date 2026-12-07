@@ -184,6 +184,74 @@ function normalizeText(value) {
     .trim();
 }
 
+function getEventBookingPolicyResponse(message, history = []) {
+  const normalized = normalizeText(message);
+  const lastAssistantMessage = [...history]
+    .reverse()
+    .find((item) => item.role === "assistant");
+  const previousCancellationPrompt =
+    lastAssistantMessage?.content &&
+    [
+      CANCELLATION_EVENT_PROMPT,
+      CANCELLATION_CONFIRMATION_PROMPT,
+      CANCELLATION_CHOICE_PROMPT,
+    ].some((prompt) => lastAssistantMessage.content.includes(prompt));
+
+  if (/\b(refund|refunded|refunds|money back)\b/.test(normalized)) {
+    return "No refund is available for confirmed event bookings.";
+  }
+
+  if (
+    /\b(cancel|cancellation|cancelled|cancelling)\b/.test(normalized) ||
+    previousCancellationPrompt
+  ) {
+    return "Event booking cancellation is not available. This was communicated during the booking confirmation process. Once a booking is confirmed, it cannot be cancelled.";
+  }
+
+  return null;
+}
+
+function resolveTicketAvailabilityQuestion(message, events = []) {
+  const normalized = normalizeText(message);
+  const availabilityQuestion =
+    /\b(sold out|fully booked|fully sold out)\b/.test(normalized) ||
+    (/\b(tickets?|seats?)\b/.test(normalized) &&
+      /\b(available|availability|remaining|left|how many|count|number)\b/.test(
+        normalized
+      ));
+
+  if (!availabilityQuestion) {
+    return null;
+  }
+
+  if (!Array.isArray(events) || events.length === 0) {
+    return {
+      answer:
+        "Event data is currently unavailable, so I can't verify ticket availability.",
+      events: [],
+    };
+  }
+
+  const matches = rankEventNameMatches(events, message);
+  if (!matches.length) {
+    return {
+      answer:
+        "Please provide the exact event name so I can check its ticket availability.",
+      events: [],
+    };
+  }
+
+  if (matches.length > 1 && matches[0].score === matches[1].score) {
+    return {
+      answer:
+        "I found more than one matching event. Please provide the exact event name and date.",
+      events: [],
+    };
+  }
+
+  return { event: matches[0].event };
+}
+
 function normalizeEventName(value) {
   return normalizeText(String(value || "").trim().toLowerCase());
 }
@@ -1305,6 +1373,11 @@ function resolveChatbotResponseContent({
   now,
   timeZone,
 }) {
+  const policyResponse = getEventBookingPolicyResponse(message, history);
+  if (policyResponse) {
+    return { answer: policyResponse, events: [] };
+  }
+
   const cancellationResponse = resolveCancellationResponse({
     message,
     history,
@@ -1725,9 +1798,11 @@ function resolveChatbotResponseContent({
 
 module.exports = {
   appendClosingGreeting,
+  getEventBookingPolicyResponse,
   getCancellationPhase,
   getRequestedDateRange,
   rankEventNameMatches,
+  resolveTicketAvailabilityQuestion,
   resolveCancellationResponse,
   resolveChatbotResponse,
   selectEventList,

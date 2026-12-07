@@ -741,7 +741,10 @@ test("answers verified Eventora help and contact questions without Gemini", asyn
   assert.match(booking.answer, /up to 4 tickets/);
   assert.match(bookingStatus.answer, /\/mybookings/);
   assert.match(myBookings.answer, /\/mybookings/);
-  assert.match(cancellation.answer, /which event you want to cancel/i);
+  assert.equal(
+    cancellation.answer,
+    "Event booking cancellation is not available. This was communicated during the booking confirmation process. Once a booking is confirmed, it cannot be cancelled."
+  );
   assert.match(profile.answer, /\/profile/);
   assert.match(logout.answer, /Sign Out/);
   assert.match(general.answer, /help with Eventora events/i);

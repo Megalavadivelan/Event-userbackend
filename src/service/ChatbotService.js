@@ -4,7 +4,9 @@ const { filterActiveEvents } = require("../utils/eventExpiration");
 const {
   appendClosingGreeting,
   getCancellationPhase,
+  getEventBookingPolicyResponse,
   resolveChatbotResponse,
+  resolveTicketAvailabilityQuestion,
   selectEventList,
 } = require("./ChatbotKnowledge");
 
@@ -233,6 +235,7 @@ function normalizeEvent(event, now, timeZone) {
         : event.tickets !== undefined
           ? event.tickets
           : "",
+    tickets: event.tickets,
     description,
     status,
     startsAt: start ? start.toISOString() : null,
@@ -247,6 +250,42 @@ function selectRelevantEvents(events, message, now = new Date(), timeZone = "UTC
   return selectEventList(events, message, now, timeZone) || [];
 }
 
+async function getConfirmedBookedTicketCount(bookingModel, eventId) {
+  const rows = await bookingModel.aggregate([
+    {
+      $match: {
+        eventId,
+        status: "Confirmed",
+        numberOfTickets: { $type: "number", $gt: 0 },
+      },
+    },
+    {
+      $group: {
+        _id: {
+          $cond: [
+            {
+              $and: [
+                { $ne: [{ $ifNull: ["$idempotencyKey", null] }, null] },
+                { $ne: ["$idempotencyKey", ""] },
+              ],
+            },
+            { userId: "$userId", idempotencyKey: "$idempotencyKey" },
+            { bookingId: "$_id" },
+          ],
+        },
+        numberOfTickets: { $max: "$numberOfTickets" },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        confirmedBookedTickets: { $sum: "$numberOfTickets" },
+      },
+    },
+  ]);
+  return rows[0]?.confirmedBookedTickets ?? 0;
+}
+
 function createChatbotService({
   eventModel = EventModel,
   bookingModel = BookTicketModel,
@@ -257,6 +296,11 @@ function createChatbotService({
 } = {}) {
   return {
     async ask({ message, history = [], timeZone = "UTC", userId }) {
+      const policyResponse = getEventBookingPolicyResponse(message, history);
+      if (policyResponse) {
+        return { answer: policyResponse, events: [] };
+      }
+
       const eventDocuments = await eventModel
         .find({})
         .select(
@@ -271,6 +315,60 @@ function createChatbotService({
       const events = cancellationPhase
         ? normalizedEvents
         : filterActiveEvents(normalizedEvents, currentTime);
+
+      const availabilityRequest = resolveTicketAvailabilityQuestion(
+        message,
+        normalizedEvents
+      );
+      if (availabilityRequest?.answer) {
+        return availabilityRequest;
+      }
+      if (availabilityRequest?.event) {
+        const eventDocument = eventDocuments.find(
+          (event) => String(event._id) === availabilityRequest.event._id
+        );
+        const totalTickets = Number(eventDocument?.tickets);
+        if (
+          !Number.isInteger(totalTickets) ||
+          totalTickets < 0 ||
+          !eventDocument?._id
+        ) {
+          return {
+            answer: `Ticket availability for ${availabilityRequest.event.name} is unavailable because its ticket total isn't listed.`,
+            events: [],
+          };
+        }
+
+        const bookedTickets = Number(
+          await getConfirmedBookedTicketCount(bookingModel, eventDocument._id)
+        );
+        if (!Number.isInteger(bookedTickets) || bookedTickets < 0) {
+          return {
+            answer: `Ticket availability for ${availabilityRequest.event.name} is unavailable because the confirmed booking data is invalid.`,
+            events: [],
+          };
+        }
+
+        const remainingTickets = totalTickets - bookedTickets;
+        if (remainingTickets < 0) {
+          return {
+            answer: `Ticket availability for ${availabilityRequest.event.name} is unavailable because the confirmed bookings exceed its ticket total.`,
+            events: [],
+          };
+        }
+        if (remainingTickets === 0) {
+          return {
+            answer: `Yes, ${availabilityRequest.event.name} is SOLD OUT. All tickets have been booked.`,
+            events: [availabilityRequest.event],
+          };
+        }
+
+        return {
+          answer: `${availabilityRequest.event.name} currently has ${remainingTickets} ticket${remainingTickets === 1 ? "" : "s"} available. A total of ${bookedTickets} ticket${bookedTickets === 1 ? "" : "s"} have been booked out of ${totalTickets} tickets.`,
+          events: [availabilityRequest.event],
+        };
+      }
+
       let bookings = [];
       if (
         userId &&

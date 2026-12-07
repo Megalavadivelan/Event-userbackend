@@ -107,7 +107,7 @@ test("does not mark a date-only event completed before its local date ends", () 
   assert.equal(eventToday.status, "Upcoming");
 });
 
-test("asks which event before retrieving bookings", async () => {
+test("answers cancellation questions with the unavailable policy without reading bookings", async () => {
   let bookingQuery;
   const service = createService({
     onBookingFind(query) {
@@ -115,183 +115,56 @@ test("asks which event before retrieving bookings", async () => {
     },
   });
 
-  const result = await service.ask({
-    message: "How can I cancel my event booking?",
-    userId,
-  });
-
-  assert.match(result.answer, /which event you want to cancel/i);
-  assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
-  assert.deepEqual(result.events, []);
+  const expected =
+    "Event booking cancellation is not available. This was communicated during the booking confirmation process. Once a booking is confirmed, it cannot be cancelled.";
+  for (const message of [
+    "Can I cancel my event booking?",
+    "Is cancellation available?",
+    "How can I cancel my ticket?",
+    "Can I cancel my reservation?",
+  ]) {
+    const result = await service.ask({ message, userId });
+    assert.equal(result.answer, expected);
+    assert.deepEqual(result.events, []);
+  }
   assert.equal(bookingQuery, undefined);
 
   const ending = await service.ask({
     message: "No, that's all. Thank you!",
-    history: [{ role: "assistant", content: result.answer }],
+    history: [{ role: "assistant", content: expected }],
     userId,
   });
   assert.match(ending.answer, /^You're welcome!/);
   assert.match(ending.answer, /Have a wonderful day!$/);
 });
 
-test("matches the user's own booking and calculates the cancellation deadline", async () => {
-  let bookingQuery;
+test("rejects old chatbot cancellation follow-ups without starting a cancellation", async () => {
+  let bookingLookups = 0;
   const service = createService({
-    onBookingFind(query) {
-      bookingQuery = query;
+    onBookingFind() {
+      bookingLookups += 1;
     },
   });
 
   const result = await service.ask({
-    message: "tech fest",
-    history: [
-      {
-        role: "assistant",
-        content: "Sure! Could you please tell me which event you want to cancel?",
-      },
-    ],
-    timeZone: "Asia/Kolkata",
-    userId,
-  });
-
-  assert.deepEqual(bookingQuery, { userId });
-  assert.match(result.answer, /Tech Fest/);
-  assert.match(result.answer, /Tech Fest/);
-  assert.match(result.answer, /15 December 2099/);
-  assert.match(result.answer, /days remaining/i);
-  assert.match(result.answer, /Would you like me to proceed with cancelling your booking\?/);
-  assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
-  assert.equal(result.events[0].bookingId, bookingId);
-});
-
-test("does not imply a booking exists when the user has none", async () => {
-  const service = createService({ bookings: [] });
-  const result = await service.ask({
-    message: "Tech Fest",
-    history: [
-      {
-        role: "assistant",
-        content: "Sure! Could you please tell me which event you want to cancel?",
-      },
-    ],
-    userId,
-  });
-
-  assert.match(result.answer, /couldn't find a confirmed booking/i);
-  assert.deepEqual(result.events, []);
-});
-
-test("asks for clarification when multiple booked events match", async () => {
-  const firstEvent = {
-    ...event,
-    name: "Tech Fest 2026",
-  };
-  const secondEvent = {
-    ...event,
-    _id: "507f1f77bcf86cd799439014",
-    name: "Tech Fest 2027",
-    date: "2099-12-21",
-  };
-  const service = createService({
-    events: [firstEvent, secondEvent],
-    bookings: [
-      {
-        ...booking,
-        eventId: firstEvent._id,
-        eventName: firstEvent.name,
-      },
-      {
-        ...booking,
-        _id: "507f1f77bcf86cd799439015",
-        eventId: secondEvent._id,
-        eventName: secondEvent.name,
-      },
-    ],
-  });
-
-  const result = await service.ask({
-    message: "tech fest",
-    history: [
-      {
-        role: "assistant",
-        content: "Sure! Could you please tell me which event you want to cancel?",
-      },
-    ],
-    userId,
-  });
-
-  assert.match(result.answer, /Which event booking would you like to cancel/i);
-  assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
-  assert.equal(result.events.length, 2);
-  assert.notEqual(result.events[0].bookingId, result.events[1].bookingId);
-
-  const selected = await service.ask({
-    message: "Tech Fest 2026",
-    history: [
-      {
-        role: "assistant",
-        content: result.answer,
-        bookingIds: result.events.map((item) => item.bookingId),
-      },
-    ],
-    userId,
-  });
-  assert.match(selected.answer, /Would you like me to proceed with cancelling/i);
-  assert.equal(selected.events[0].bookingId, "507f1f77bcf86cd799439012");
-});
-
-test("does not offer cancellation for an event that has already taken place", async () => {
-  const completedEvent = {
-    ...event,
-    date: "2020-12-20",
-    status: "Completed",
-  };
-  const service = createService({
-    events: [completedEvent],
-    now: "2021-01-01T00:00:00.000Z",
-  });
-  const result = await service.ask({
-    message: "Tech Fest",
-    history: [
-      {
-        role: "assistant",
-        content: "Sure! Could you please tell me which event you want to cancel?",
-      },
-    ],
-    userId,
-  });
-
-  assert.match(result.answer, /already taken place/i);
-  assert.deepEqual(result.events, []);
-});
-
-test("only explicit confirmation returns a cancellation action", async () => {
-  const service = createService();
-  const history = [
-    {
-      role: "assistant",
-      content:
-        "Your booking is confirmed. Would you like me to proceed with cancelling your booking?",
-      bookingIds: [bookingId],
-    },
-  ];
-
-  const confirmed = await service.ask({
     message: "Yes, please",
-    history,
-    userId,
-  });
-  const declined = await service.ask({
-    message: "No",
-    history,
+    history: [
+      {
+        role: "assistant",
+        content:
+          "Your booking is confirmed. Would you like me to proceed with cancelling your booking?",
+        bookingIds: [bookingId],
+      },
+    ],
     userId,
   });
 
-  assert.equal(confirmed.events[0].cancellationAction, "cancel");
-  assert.equal(confirmed.events[0].bookingId, bookingId);
-  assert.match(declined.answer, /won't cancel/i);
-  assert.match(declined.answer, /Have a wonderful day!$/);
-  assert.deepEqual(declined.events, []);
+  assert.equal(
+    result.answer,
+    "Event booking cancellation is not available. This was communicated during the booking confirmation process. Once a booking is confirmed, it cannot be cancelled."
+  );
+  assert.deepEqual(result.events, []);
+  assert.equal(bookingLookups, 0);
 });
 
 test("chatbot controller passes only its verified user identity to the service", async () => {
