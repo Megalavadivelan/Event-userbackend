@@ -1,14 +1,19 @@
 const EventModel = require("../model/EventModel");
 const BookTicketModel = require("../model/BookTicketModel");
-const { filterActiveEvents } = require("../utils/eventExpiration");
 const {
   appendClosingGreeting,
+  dedupeEquivalentEvents,
   getCancellationPhase,
+  getCategoryTerms,
+  getEventCollectionIntent,
   getEventBookingPolicyResponse,
+  getRequestedDateRange,
+  rankEventNameMatches,
   resolveChatbotResponse,
   resolveTicketAvailabilityQuestion,
   selectEventList,
 } = require("./ChatbotKnowledge");
+const { filterActiveEvents } = require("../utils/eventExpiration");
 
 const MAX_DESCRIPTION_LENGTH = 1200;
 
@@ -250,11 +255,15 @@ function selectRelevantEvents(events, message, now = new Date(), timeZone = "UTC
   return selectEventList(events, message, now, timeZone) || [];
 }
 
-async function getConfirmedBookedTicketCount(bookingModel, eventId) {
+async function getConfirmedBookedTicketCounts(bookingModel, eventIds) {
+  if (!eventIds.length) {
+    return new Map();
+  }
+
   const rows = await bookingModel.aggregate([
     {
       $match: {
-        eventId,
+        eventId: { $in: eventIds },
         status: "Confirmed",
         numberOfTickets: { $type: "number", $gt: 0 },
       },
@@ -262,28 +271,33 @@ async function getConfirmedBookedTicketCount(bookingModel, eventId) {
     {
       $group: {
         _id: {
-          $cond: [
-            {
-              $and: [
-                { $ne: [{ $ifNull: ["$idempotencyKey", null] }, null] },
-                { $ne: ["$idempotencyKey", ""] },
-              ],
-            },
-            { userId: "$userId", idempotencyKey: "$idempotencyKey" },
-            { bookingId: "$_id" },
-          ],
+          eventId: "$eventId",
+          bookingKey: {
+            $cond: [
+              {
+                $and: [
+                  { $ne: [{ $ifNull: ["$idempotencyKey", null] }, null] },
+                  { $ne: ["$idempotencyKey", ""] },
+                ],
+              },
+              { userId: "$userId", idempotencyKey: "$idempotencyKey" },
+              { bookingId: "$_id" },
+            ],
+          },
         },
         numberOfTickets: { $max: "$numberOfTickets" },
       },
     },
     {
       $group: {
-        _id: null,
+        _id: "$_id.eventId",
         confirmedBookedTickets: { $sum: "$numberOfTickets" },
       },
     },
   ]);
-  return rows[0]?.confirmedBookedTickets ?? 0;
+  return new Map(
+    rows.map((row) => [String(row._id), row.confirmedBookedTickets])
+  );
 }
 
 function createChatbotService({
@@ -309,12 +323,175 @@ function createChatbotService({
         .lean();
       const currentTime = now();
       const cancellationPhase = getCancellationPhase(message, history);
-      const normalizedEvents = eventDocuments.map((event) =>
-        normalizeEvent(event, currentTime, timeZone)
-      );
+      const normalizedEvents = eventDocuments
+        .filter((event) => {
+          const status = String(event.status || "").trim().toLowerCase();
+          return (
+            !status ||
+            ["upcoming", "ongoing", "completed", "complete", "ended"].includes(
+              status
+            )
+          );
+        })
+        .map((event) => normalizeEvent(event, currentTime, timeZone));
       const events = cancellationPhase
         ? normalizedEvents
         : filterActiveEvents(normalizedEvents, currentTime);
+
+      let collectionIntent = getEventCollectionIntent(message);
+      if (
+        collectionIntent &&
+        rankEventNameMatches(normalizedEvents, message).some(
+          ({ score }) => score === 1000
+        )
+      ) {
+        collectionIntent = "";
+      }
+
+      if (collectionIntent) {
+        const collectionEvents = dedupeEquivalentEvents(events);
+        const categories = getCategoryTerms(message, events);
+        const dateRange = getRequestedDateRange(message, currentTime, timeZone);
+        const upcomingOnly =
+          collectionIntent === "available-events" &&
+          /\bupcoming\b/.test(message.toLowerCase());
+        const candidateEvents = collectionEvents.filter((event) => {
+          if (upcomingOnly && event.status !== "Upcoming") {
+            return false;
+          }
+          if (
+            categories.size &&
+            ![...categories].some((category) =>
+              event.category.toLowerCase().includes(category)
+            )
+          ) {
+            return false;
+          }
+          const eventDate = event.date.slice(0, 10);
+          return (
+            !dateRange ||
+            (eventDate >= dateRange.start && eventDate <= dateRange.end)
+          );
+        });
+        if (collectionIntent === "event-categories") {
+          const categoryByKey = new Map();
+          for (const event of candidateEvents) {
+            const category = String(event.category || "").trim();
+            if (category && !categoryByKey.has(category.toLocaleLowerCase())) {
+              categoryByKey.set(category.toLocaleLowerCase(), category);
+            }
+          }
+          const categories = [...categoryByKey.values()].sort((left, right) =>
+            left.localeCompare(right)
+          );
+          return {
+            answer: categories.length
+              ? `Available event categories:\n${categories
+                  .map((category) => `- ${category}`)
+                  .join("\n")}`
+              : "There are currently no event categories available.",
+            events: [],
+          };
+        }
+
+        const eventDocumentsById = new Map(
+          eventDocuments.map((event) => [String(event._id), event])
+        );
+        const eligibleEventDocuments = candidateEvents
+          .map((event) => eventDocumentsById.get(event._id))
+          .filter(
+            (event) =>
+              event &&
+              Number.isInteger(event.tickets) &&
+              event.tickets >= 0
+          );
+        const bookedCounts = await getConfirmedBookedTicketCounts(
+          bookingModel,
+          eligibleEventDocuments.map((event) => event._id)
+        );
+        const inventory = candidateEvents
+          .map((event) => {
+            const eventDocument = eventDocumentsById.get(event._id);
+            const totalTickets = Number(eventDocument?.tickets);
+            const bookedTickets =
+              bookedCounts.get(String(eventDocument?._id)) ?? 0;
+            if (
+              !Number.isInteger(totalTickets) ||
+              totalTickets < 0 ||
+              !Number.isInteger(bookedTickets) ||
+              bookedTickets < 0
+            ) {
+              return null;
+            }
+
+            return {
+              event,
+              totalTickets,
+              bookedTickets,
+              remainingTickets: totalTickets - bookedTickets,
+              priceConfigured:
+                typeof eventDocument.ticketPrice === "number" &&
+                Number.isFinite(eventDocument.ticketPrice) &&
+                eventDocument.ticketPrice >= 0,
+            };
+          })
+          .filter((entry) => entry && entry.remainingTickets >= 0);
+
+        inventory.sort((left, right) => {
+          if (!left.event.startsAt) return 1;
+          if (!right.event.startsAt) return -1;
+          return (
+            new Date(left.event.startsAt).getTime() -
+            new Date(right.event.startsAt).getTime()
+          );
+        });
+
+        if (collectionIntent === "sold-out-events") {
+          const soldOutEvents = inventory.filter(
+            (entry) => entry.remainingTickets === 0
+          );
+          return {
+            answer: soldOutEvents.length
+              ? `Sold-out events:\n${soldOutEvents
+                  .map(
+                    ({ event }) =>
+                      `- ${event.name}${event.category ? ` — ${event.category}` : ""}${event.date ? ` — ${event.date}` : ""}`
+                  )
+                  .join("\n")}`
+              : "There are currently no sold-out events.",
+            events: soldOutEvents.map(
+              ({ event, totalTickets, bookedTickets, remainingTickets }) => ({
+                ...event,
+                totalTickets,
+                bookedTickets,
+                remainingTickets,
+              })
+            ),
+          };
+        }
+
+        const bookableEvents = inventory.filter(
+          (entry) => entry.remainingTickets > 0 && entry.priceConfigured
+        );
+        return {
+          answer: bookableEvents.length
+            ? `Available events:\n${bookableEvents
+                .map(
+                  ({ event, remainingTickets }) =>
+                    `- ${event.name}${event.category ? ` | Category: ${event.category}` : ""}${event.date ? ` | Date: ${event.date}` : ""}${event.venue ? ` | Venue: ${event.venue}` : ""} | Tickets available: ${remainingTickets}`
+                )
+                .join("\n")}`
+            : "There are currently no bookable events available.",
+          events: bookableEvents.map(
+            ({ event, totalTickets, bookedTickets, remainingTickets }) => ({
+              ...event,
+              totalTickets,
+              bookedTickets,
+              remainingTickets,
+            })
+          ),
+        };
+      }
 
       const availabilityRequest = resolveTicketAvailabilityQuestion(
         message,
@@ -340,7 +517,11 @@ function createChatbotService({
         }
 
         const bookedTickets = Number(
-          await getConfirmedBookedTicketCount(bookingModel, eventDocument._id)
+          (
+            await getConfirmedBookedTicketCounts(bookingModel, [
+              eventDocument._id,
+            ])
+          ).get(String(eventDocument._id)) ?? 0
         );
         if (!Number.isInteger(bookedTickets) || bookedTickets < 0) {
           return {
@@ -426,7 +607,7 @@ function createChatbotService({
         "You are Eventora's event assistant for the User Side website.",
         "Answer the user's exact question calmly, clearly, and in the language they used when possible.",
         "Use only facts in the verified event record below. Never infer eligibility, activities, facilities, price, or other details that are not recorded.",
-        "If the record does not contain requested information, say that it is not listed. Do not invent details or mention unrelated events.",
+        "If the event record does not contain the information needed to answer an event-related question, reply exactly: \"For more information about this event, please visit the Events page on Eventora.\" Do not invent details or mention unrelated events.",
         "Keep the answer concise unless the user asks for complete details. Do not add a greeting, sign-off, or repeat conversation history. The backend adds a closing greeting only when the user clearly signals the conversation is ending and the answer does not ask a question.",
         `Current time: ${currentTime.toISOString()}. User time zone: ${timeZone}.`,
         `Verified event record: ${JSON.stringify(resolved.event)}`,

@@ -33,7 +33,7 @@ function createService({
         onAggregate(pipeline);
         return bookedTickets === null
           ? []
-          : [{ _id: null, confirmedBookedTickets: bookedTickets }];
+          : [{ _id: event._id, confirmedBookedTickets: bookedTickets }];
       },
     },
     apiKey: "",
@@ -57,7 +57,7 @@ test("reports live event ticket availability using confirmed ticket quantities",
     result.answer,
     "Music Fest currently has 12 tickets available. A total of 38 tickets have been booked out of 50 tickets."
   );
-  assert.equal(pipeline[0].$match.eventId, event._id);
+  assert.deepEqual(pipeline[0].$match.eventId.$in, [event._id]);
   assert.equal(pipeline[0].$match.status, "Confirmed");
   assert.deepEqual(pipeline[0].$match.numberOfTickets, {
     $type: "number",

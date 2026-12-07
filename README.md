@@ -17,8 +17,12 @@ countdowns. Gemini receives only the single matched
 event when a natural-language explanation is needed, with instructions not to
 invent details. Cancellation and refund questions receive the fixed booking
 policies, and event ticket availability is calculated from confirmed booking
-quantities and the event's ticket total. Assistant answers end with one
-rotating, language-aware closing greeting. The response remains
+quantities and the event's ticket total. Category lists use distinct categories
+from active events; available-event lists include only bookable events, and
+sold-out lists are calculated from live ticket counts. Unsupported event facts
+use a fixed Events-page response, and support questions link to the existing
+`/contact` page without exposing unverified contact details. Assistant answers
+end with one rotating, language-aware closing greeting. The response remains
 `{ success, answer, events }`.
 
 Configure `GEMINI_API_KEY` in the backend environment. `GEMINI_MODEL` is

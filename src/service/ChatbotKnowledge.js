@@ -173,6 +173,10 @@ const CANCELLATION_CONFIRMATION_PROMPT =
   "Would you like me to proceed with cancelling your booking?";
 const CANCELLATION_CHOICE_PROMPT =
   "Which event booking would you like to cancel?";
+const EVENT_INFO_FALLBACK =
+  "For more information about this event, please visit the Events page on Eventora.";
+const SUPPORT_CONTACT_ANSWER =
+  "You can find our support team contact details on the Contact page. Please visit the Contact section on Eventora.";
 
 function normalizeText(value) {
   return String(value || "")
@@ -250,6 +254,50 @@ function resolveTicketAvailabilityQuestion(message, events = []) {
   }
 
   return { event: matches[0].event };
+}
+
+function getEventCollectionIntent(message) {
+  const normalized = normalizeText(message);
+  const mentionsEvents = /\b(events?|concerts?|workshops?)\b/.test(normalized);
+  const mentionsEventCollection = /\b(events|concerts|workshops)\b/.test(
+    normalized
+  );
+
+  if (
+    mentionsEventCollection &&
+    /\b(sold out|fully booked|no tickets left)\b/.test(normalized)
+  ) {
+    return "sold-out-events";
+  }
+  if (
+    /\b(categories|category options|event types|types of events)\b/.test(
+      normalized
+    )
+  ) {
+    return "event-categories";
+  }
+  if (
+    mentionsEvents &&
+    (/\b(available|upcoming|bookable)\b/.test(normalized) ||
+      (/\b(can|could) i book\b/.test(normalized) &&
+        /\bevents\b/.test(normalized)))
+  ) {
+    return "available-events";
+  }
+
+  return "";
+}
+
+function isContactSupportQuestion(message) {
+  return /\b(support|contact|contact us|team|customer service|phone number|contact number|email address|call)\b/.test(
+    normalizeText(message)
+  );
+}
+
+function isEventRelatedQuestion(message) {
+  return /\b(events?|concerts?|workshops?|tickets?|venue|sold out|availability|attend|facilities|activities|participants?|parking|accessible|access|kids|children|allow|offer|include|provide|features?|eventora event)\b/.test(
+    normalizeText(message)
+  );
 }
 
 function normalizeEventName(value) {
@@ -1180,25 +1228,19 @@ function getFaqResponse(message) {
       normalized
     )
   ) {
-    return tamil || tanglish
-      ? "Eventora Contact Us பக்கத்தில் +91 98765 43210 என்ற தொலைபேசி எண் பட்டியலிடப்பட்டுள்ளது."
-      : "Eventora’s Contact Us page currently lists +91 98765 43210.";
+    return SUPPORT_CONTACT_ANSWER;
   }
   if (
     /\bemail\b|\bemail address\b|மின்னஞ்சல்/.test(normalized)
   ) {
-    return tamil || tanglish
-      ? "Eventora Contact Us பக்கத்தில் support@eventmanagement.com என்ற மின்னஞ்சல் பட்டியலிடப்பட்டுள்ளது."
-      : "Eventora’s Contact Us page lists support@eventmanagement.com.";
+    return SUPPORT_CONTACT_ANSWER;
   }
   if (
     /\bcontact\b|\bsupport\b|\bteam\b|\bmessage\b|\bsend.*message\b|தொடர்பு|செய்தி அனுப்பு/.test(
       normalized
     )
   ) {
-    return tamil || tanglish
-      ? "Eventora குழுவிற்கு செய்தி அனுப்ப /contact பக்கத்தைத் திறந்து உங்கள் பெயர், மின்னஞ்சல், subject மற்றும் message பூர்த்தி செய்து சமர்ப்பிக்கவும். அங்கே support@eventmanagement.com மற்றும் +91 98765 43210 ஆகிய விவரங்களும் பட்டியலிடப்பட்டுள்ளன."
-      : "Open the Contact Us page at /contact and submit the form with your name, email, subject, and message. The page lists support@eventmanagement.com and +91 98765 43210.";
+    return SUPPORT_CONTACT_ANSWER;
   }
   if (
     /\borganis(e|er|ing|ation)\b|\borganiz(e|er|ing|ation)\b|\borganize\b|\bhost.*event\b|\bsubmit.*event request\b|\bevent request\b|நிகழ்ச்சி.*நடத்த|நிகழ்ச்சி.*ஏற்பாடு/.test(
@@ -1451,6 +1493,16 @@ function resolveChatbotResponseContent({
     };
   }
 
+  if (isContactSupportQuestion(message)) {
+    return {
+      answer: SUPPORT_CONTACT_ANSWER,
+      events: [],
+      options: [
+        { label: "Contact page", value: "/contact", type: "navigation" },
+      ],
+    };
+  }
+
   const intent = getEventIntent(message);
   const explicitMatches = rankEventNameMatches(events, message);
   const faqAnswer = getFaqResponse(message);
@@ -1615,11 +1667,14 @@ function resolveChatbotResponseContent({
   if (matches.length) {
     const event = matches[0].event;
     const normalized = normalizeText(message);
+    if (!intent && isEventRelatedQuestion(message)) {
+      return { answer: EVENT_INFO_FALLBACK, events: [] };
+    }
     const eventIntent = intent || "summary";
 
     if (eventIntent === "date") {
       return {
-        answer: event.date || (tamil ? "இந்த நிகழ்ச்சியின் தேதி குறிப்பிடப்படவில்லை." : "The event date is not listed."),
+        answer: event.date || EVENT_INFO_FALLBACK,
         events: [],
       };
     }
@@ -1634,13 +1689,14 @@ function resolveChatbotResponseContent({
       return {
         answer: weekday
           ? `${weekday}, ${event.date}`
-          : tamil
-            ? "இந்த நிகழ்ச்சியின் தேதி குறிப்பிடப்படவில்லை."
-            : "The event date is not listed.",
+          : EVENT_INFO_FALLBACK,
         events: [],
       };
     }
     if (eventIntent === "tomorrow" || eventIntent === "today") {
+      if (!event.startsAt) {
+        return { answer: EVENT_INFO_FALLBACK, events: [] };
+      }
       const target = event.startsAt
         ? getLocalDate(new Date(event.startsAt).getTime(), timeZone)
         : "";
@@ -1669,7 +1725,7 @@ function resolveChatbotResponseContent({
     }
     if (eventIntent === "time") {
       return {
-        answer: event.time || (tamil ? "இந்த நிகழ்ச்சியின் நேரம் குறிப்பிடப்படவில்லை." : "The event time is not listed."),
+        answer: event.time || EVENT_INFO_FALLBACK,
         events: [],
       };
     }
@@ -1678,13 +1734,13 @@ function resolveChatbotResponseContent({
         ? event.venue || event.location
         : event.location || event.venue;
       return {
-        answer: location || (tamil ? "இந்த நிகழ்ச்சியின் இடம் குறிப்பிடப்படவில்லை." : "The event location is not listed."),
+        answer: location || EVENT_INFO_FALLBACK,
         events: [],
       };
     }
     if (eventIntent === "category") {
       return {
-        answer: event.category || (tamil ? "இந்த நிகழ்ச்சியின் வகை குறிப்பிடப்படவில்லை." : "The event category is not listed."),
+        answer: event.category || EVENT_INFO_FALLBACK,
         events: [],
       };
     }
@@ -1697,17 +1753,20 @@ function resolveChatbotResponseContent({
               ? "நடந்து கொண்டிருக்கிறது"
               : tamil && event.status === "Completed"
                 ? "நிறைவடைந்தது"
-                : event.status,
+                : event.status || EVENT_INFO_FALLBACK,
         events: [],
       };
     }
     if (eventIntent === "description") {
       return {
-        answer: event.description || (tamil ? "இந்த நிகழ்ச்சிக்கான விளக்கம் இல்லை." : "No description is listed for this event."),
+        answer: event.description || EVENT_INFO_FALLBACK,
         events: [],
       };
     }
     if (eventIntent === "interpretation") {
+      if (!event.description) {
+        return { answer: EVENT_INFO_FALLBACK, events: [] };
+      }
       return {
         useModel: true,
         event,
@@ -1715,6 +1774,9 @@ function resolveChatbotResponseContent({
       };
     }
     if (eventIntent === "countdown") {
+      if (!event.startsAt) {
+        return { answer: EVENT_INFO_FALLBACK, events: [] };
+      }
       const asksForDays =
         /\bhow many days\b|\bdays left\b|\bdays until\b|\b(evlo|ethana|eththanai) naal\b|\bnaal.*irukku\b|நாள்.*மீதம்/.test(
           normalized
@@ -1759,16 +1821,8 @@ function resolveChatbotResponseContent({
   }
 
   if (intent) {
-    const unmatchedNameTokens = getTokens(message);
     return {
-      answer:
-        unmatchedNameTokens.length > 0
-          ? tamil
-            ? "அந்தப் பெயரில் நிகழ்ச்சி கிடைக்கவில்லை. பெயரைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்."
-            : "I couldn't find that event in Eventora. Please check the event name and try again."
-          : tamil
-            ? "எந்த நிகழ்ச்சியைப் பற்றி கேட்கிறீர்கள்? அதன் பெயரைச் சொல்லுங்கள்."
-            : "Which event do you mean? Please share its name so I can look it up.",
+      answer: EVENT_INFO_FALLBACK,
       events: [],
     };
   }
@@ -1788,6 +1842,10 @@ function resolveChatbotResponseContent({
     };
   }
 
+  if (isEventRelatedQuestion(message)) {
+    return { answer: EVENT_INFO_FALLBACK, events: [] };
+  }
+
   return {
     answer: tamil
       ? "Eventora நிகழ்ச்சிகள், tickets மற்றும் உங்கள் account பயன்பாட்டில் உதவ முடியும். என்ன தேடுகிறீர்கள்?"
@@ -1798,8 +1856,11 @@ function resolveChatbotResponseContent({
 
 module.exports = {
   appendClosingGreeting,
+  dedupeEquivalentEvents,
   getEventBookingPolicyResponse,
   getCancellationPhase,
+  getCategoryTerms,
+  getEventCollectionIntent,
   getRequestedDateRange,
   rankEventNameMatches,
   resolveTicketAvailabilityQuestion,

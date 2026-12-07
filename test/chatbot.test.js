@@ -23,6 +23,8 @@ const futureTechnologyEvent = {
   time: "10:00",
   location: "Violet Hall",
   description: "A conference about emerging technology.",
+  tickets: 50,
+  ticketPrice: 20,
   status: "Upcoming",
   ownerEmail: "private@example.com",
   image: "data:image/png;base64,private-image-data",
@@ -58,6 +60,9 @@ function createEventModel(events) {
 function createDeterministicService(events, now = "2026-01-01T00:00:00.000Z") {
   return createChatbotService({
     eventModel: createEventModel(events),
+    bookingModel: {
+      aggregate: async () => [],
+    },
     apiKey: "",
     now: () => new Date(now),
     fetchImpl: async () => {
@@ -331,7 +336,10 @@ test("reports missing event fields instead of guessing", async () => {
     message: "What time does Future Tech Summit begin?",
   });
 
-  assert.match(result.answer, /^The event time is not listed\./);
+  assert.equal(
+    result.answer,
+    "For more information about this event, please visit the Events page on Eventora."
+  );
   assert.doesNotMatch(result.answer, /Have a wonderful day|Happy exploring with Eventora/);
 });
 
@@ -441,7 +449,10 @@ test("does not select an event from a weak single-word overlap", async () => {
     message: "When is the technology festival?",
   });
 
-  assert.match(result.answer, /couldn't find that event/i);
+  assert.equal(
+    result.answer,
+    "For more information about this event, please visit the Events page on Eventora."
+  );
   assert.deepEqual(result.events, []);
 });
 
@@ -491,7 +502,10 @@ test("clarifies ambiguous event names and reports an explicit missing event", as
     ambiguous.answer,
     /Have a wonderful day|Happy exploring with Eventora/
   );
-  assert.match(missing.answer, /couldn't find that event/i);
+  assert.equal(
+    missing.answer,
+    "For more information about this event, please visit the Events page on Eventora."
+  );
 });
 
 test("matches event names case-insensitively and preserves database casing", async () => {
@@ -734,10 +748,12 @@ test("answers verified Eventora help and contact questions without Gemini", asyn
   assert.match(organize.answer, /Organizing an event with Eventora is simple/);
   assert.match(organize.answer, /estimated budget is optional/i);
   assert.doesNotMatch(organize.answer, /Thank you for choosing Eventora/);
-  assert.match(email.answer, /support@eventmanagement\.com/);
-  assert.match(phone.answer, /\+91 98765 43210/);
-  assert.match(contact.answer, /\/contact/);
-  assert.match(contact.answer, /subject, and message/);
+  const supportAnswer =
+    "You can find our support team contact details on the Contact page. Please visit the Contact section on Eventora.";
+  assert.equal(email.answer, supportAnswer);
+  assert.equal(phone.answer, supportAnswer);
+  assert.equal(contact.answer, supportAnswer);
+  assert.equal(contact.options[0].value, "/contact");
   assert.match(booking.answer, /up to 4 tickets/);
   assert.match(bookingStatus.answer, /\/mybookings/);
   assert.match(myBookings.answer, /\/mybookings/);
