@@ -198,18 +198,24 @@ const getIndividualBooking = async (req, res) => {
 };
 
 // GET LOGGED-IN USER BOOKINGS
-const getUserBookings = async (req, res) => {
-  try {
-    const result = await getUserBookingsData(req.userId);
+const createGetUserBookingsHandler = (fetchData = getUserBookingsData) =>
+  async (req, res) => {
+    try {
+      const query = req.query || {};
+      const search =
+        query.search !== undefined ? query.search : query.eventName;
+      const result = await fetchData(req.userId, search);
 
-    return res.status(result.success ? 200 : 400).json(result);
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: "Unable to fetch user bookings.",
-    });
-  }
-};
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        message: "Unable to fetch user bookings.",
+      });
+    }
+  };
+
+const getUserBookings = createGetUserBookingsHandler();
 
 const createCancelBookingHandler = (
   {
@@ -320,6 +326,7 @@ module.exports = {
   getBookings,
   getIndividualBooking,
   getUserBookings,
+  createGetUserBookingsHandler,
   cancelBooking,
   createCancelBookingHandler,
   resendBookingConfirmation,

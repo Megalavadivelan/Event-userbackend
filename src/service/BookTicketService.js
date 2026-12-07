@@ -623,13 +623,32 @@ const getIndividualBookingData = async (id, userId, isAdmin) => {
 // GET BOOKINGS OF LOGGED-IN USER
 // =====================================================
 
-const getUserBookingsData = async (userId) => {
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const getUserBookingsData = async (
+  userId,
+  search,
+  { bookingModel = BookTicketModel } = {}
+) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(userId)) {
       return { success: false, message: "Invalid user ID." };
     }
 
-    const bookings = await BookTicketModel.find({ userId })
+    if (search !== undefined && typeof search !== "string") {
+      return { success: false, message: "Search must be a string." };
+    }
+
+    const normalizedSearch = typeof search === "string" ? search.trim() : "";
+    const query = { userId };
+    if (normalizedSearch) {
+      query.eventName = {
+        $regex: escapeRegex(normalizedSearch),
+        $options: "i",
+      };
+    }
+
+    const bookings = await bookingModel.find(query)
       .sort({ createdAt: -1 })
       .lean();
 
